@@ -1,0 +1,16 @@
+**/node_modules
+!backend/mcp_servers/node/package.json
+.git
+.github
+.venv
+frontend
+infra
+docs
+scripts
+**/__pycache__
+**/*.pyc
+backend/tests
+.env
+.env.*
+*.db
+reference

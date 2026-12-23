@@ -1,0 +1,9 @@
+{
+  "name": "portfolio-manager-mcp-node-servers",
+  "private": true,
+  "description": "Pinned Node MCP servers packaged into the agents Lambda image. Never run with npx at runtime.",
+  "dependencies": {
+    "mcp-memory-libsql": "0.0.17",
+    "tavily-mcp": "0.2.22"
+  }
+}
