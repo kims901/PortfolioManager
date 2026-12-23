@@ -33,8 +33,8 @@ Resources:
       EmptyOnDelete: true
       LifecyclePolicy:
         LifecyclePolicyText: |
-          {"rules":[{"rulePriority":1,"description":"Keep the last 40 images",
-          "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":40},
+          {"rules":[{"rulePriority":1,"description":"Keep the last 15 images",
+          "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":15},
           "action":{"type":"expire"}}]}
 
   AgentsRepository:
@@ -48,8 +48,8 @@ Resources:
       EmptyOnDelete: true
       LifecyclePolicy:
         LifecyclePolicyText: |
-          {"rules":[{"rulePriority":1,"description":"Keep the last 40 images",
-          "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":40},
+          {"rules":[{"rulePriority":1,"description":"Keep the last 15 images",
+          "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":15},
           "action":{"type":"expire"}}]}
 
   ArtifactBucket:

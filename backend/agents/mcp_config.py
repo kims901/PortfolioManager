@@ -8,6 +8,7 @@ Nothing is downloaded with npx or uvx at runtime.
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from backend.shared.secrets import get_secret
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NODE_MODULES = Path(os.getenv("MCP_NODE_MODULES", str(REPO_ROOT / "backend/mcp_servers/node/node_modules")))
-NODE_BIN = os.getenv("NODE_BIN", "node")
+NODE_BIN = os.getenv("NODE_BIN") or shutil.which("node") or "node"
 MASSIVE_BIN = os.getenv("MCP_MASSIVE_BIN", str(REPO_ROOT / ".mcp-massive/bin/mcp_massive"))
 
 # Only these variables reach a server process, plus what each server needs.
@@ -66,14 +67,14 @@ def researcher_servers(memory_db: Path) -> list[MCPServerStdio]:
         cache_tools_list=True,
     )
     search = MCPServerStdio(
-        _node("tavily-mcp/build/index.js", {"TAVILY_API_KEY": get_secret("TAVILY_API_KEY"), "PATH": "/usr/bin:/bin"}),
+        _node("tavily-mcp/build/index.js", {"TAVILY_API_KEY": get_secret("TAVILY_API_KEY")}),
         name="tavily",
         client_session_timeout_seconds=MCP_SESSION_TIMEOUT_S,
         cache_tools_list=True,
         tool_filter=create_static_tool_filter(allowed_tool_names=["tavily_search"]),
     )
     memory = MCPServerStdio(
-        _node("mcp-memory-libsql/dist/index.js", {"LIBSQL_URL": f"file:{memory_db}", "PATH": "/usr/bin:/bin"}),
+        _node("mcp-memory-libsql/dist/index.js", {"LIBSQL_URL": f"file:{memory_db}"}),
         name="memory",
         client_session_timeout_seconds=MCP_SESSION_TIMEOUT_S,
         cache_tools_list=True,
@@ -102,9 +103,7 @@ def trader_servers(user_id: str, run_id: str) -> list[MCPServerStdio]:
     )
     if massive_key:
         market = MCPServerStdio(
-            MCPServerStdioParams(
-                command=MASSIVE_BIN, args=[], env={"MASSIVE_API_KEY": massive_key, "PATH": "/usr/bin:/bin"}
-            ),
+            MCPServerStdioParams(command=MASSIVE_BIN, args=[], env={"MASSIVE_API_KEY": massive_key}),
             name="massive",
             client_session_timeout_seconds=MCP_SESSION_TIMEOUT_S,
             cache_tools_list=True,

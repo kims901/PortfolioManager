@@ -39,6 +39,11 @@ jobs:
           node-version: "22"
       - name: Install
         run: uv sync --frozen
+      - name: MCP server packages (Node)
+        working-directory: backend/mcp_servers/node
+        run: |
+          npm ci --omit=dev --no-audit --no-fund
+          npm audit --omit=dev --audit-level=high
       - name: Lint
         run: |
           uv run ruff check backend scripts
@@ -49,13 +54,8 @@ jobs:
         run: uv run pytest -q
       - name: Dependency check
         run: |
-          uv export --frozen --no-dev --no-emit-project --no-hashes -o /tmp/requirements.txt
+          uv export --frozen --no-dev --no-emit-project -o /tmp/requirements.txt
           uv run pip-audit -r /tmp/requirements.txt --disable-pip --progress-spinner off
-      - name: MCP server packages (Node)
-        working-directory: backend/mcp_servers/node
-        run: |
-          npm ci --omit=dev --no-audit --no-fund
-          npm audit --omit=dev --audit-level=high
 
   frontend:
     runs-on: ubuntu-24.04

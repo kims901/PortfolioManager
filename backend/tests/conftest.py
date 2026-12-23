@@ -65,6 +65,14 @@ class FixedPrices(PriceService):
         return self.prices[symbol]
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _no_trace_export() -> None:
+    """Tests never send traces to OpenAI."""
+    from agents import set_trace_processors
+
+    set_trace_processors([])
+
+
 @pytest.fixture(autouse=True)
 def _clean_secrets() -> Iterator[None]:
     secrets.reset_cache()
