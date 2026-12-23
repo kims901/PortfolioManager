@@ -1,0 +1,194 @@
+// Typed client for the Portfolio Manager API. Every call sends the Clerk session token
+// made from the JWT template whose audience API Gateway checks.
+
+import { useAuth } from "@clerk/react";
+import { useCallback } from "react";
+
+export const JWT_TEMPLATE = import.meta.env.VITE_CLERK_JWT_TEMPLATE || "portfolio-manager";
+
+export interface Holding {
+  symbol: string;
+  quantity: number;
+  price: number | null;
+  avg_cost: number;
+  cost: number;
+  market_value: number | null;
+  unrealized_pnl: number | null;
+}
+
+export interface ActiveRun {
+  run_id: string;
+  status: string;
+  mode?: string;
+}
+
+export interface Portfolio {
+  onboarded: boolean;
+  style: string | null;
+  model: string;
+  model_label: string;
+  cash: number;
+  portfolio_value: number;
+  pnl: number;
+  total_return_pct: number;
+  holdings: Holding[];
+  prices_unavailable: string[];
+  time_series: { t: string; value: number }[];
+  strategy: string;
+  strategy_version: number;
+  latest_appraisal: string;
+  next_mode: string;
+  market: { source: "massive" | "simulator"; is_market_open: boolean };
+  active_run: ActiveRun | null;
+}
+
+export interface Trade {
+  trade_id: string;
+  symbol: string;
+  side: "buy" | "sell";
+  quantity: number;
+  price: number;
+  total: number;
+  realized_pnl: number | null;
+  rationale: string;
+  timestamp: string;
+  run_id: string | null;
+}
+
+export interface LogRow {
+  datetime: string;
+  type: string;
+  message: string;
+  color: string;
+  run_id: string | null;
+}
+
+export interface Activity {
+  logs: LogRow[];
+  active_run: ActiveRun | null;
+}
+
+export interface StrategyVersion {
+  version: number;
+  strategy: string;
+  reason: string;
+  run_id: string | null;
+  created_at: string;
+  portfolio_value: number | null;
+  source: string;
+}
+
+export interface StrategyResponse {
+  current: string;
+  version: number;
+  history: StrategyVersion[];
+}
+
+export interface ScheduleConfig {
+  enabled: boolean;
+  kind: "interval" | "cron";
+  minutes: number | null;
+  cron: string | null;
+  timezone: string;
+  updated_at?: string | null;
+}
+
+export interface Preset {
+  id: string;
+  label: string;
+  kind: "interval" | "cron";
+  minutes?: number;
+  cron?: string;
+}
+
+export interface ScheduleResponse {
+  config: ScheduleConfig | null;
+  next_run: string | null;
+  presets: Preset[];
+  default_minutes: number;
+  min_minutes: number;
+  runs_today: number;
+  daily_cap: number;
+}
+
+export interface Brief {
+  summary: string;
+  findings: { claim: string; symbols: string[]; source_index: number | null }[];
+  sources: { title: string; url: string; date: string }[];
+  as_of: string;
+}
+
+export interface Run {
+  run_id: string;
+  status: string;
+  mode: string | null;
+  trigger: string | null;
+  model: string | null;
+  created_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  focus: { focus: string; symbols: string[]; reason: string } | null;
+  brief: Brief | null;
+  appraisal: string | null;
+  error: string | null;
+  trades: number | null;
+  followups: number | null;
+  tokens: number | null;
+  duration_s: number | null;
+}
+
+export interface UserSettings {
+  use_many_models: boolean;
+  model: string;
+  models: { id: string; label: string }[];
+  pushover_configured: boolean;
+  push_available: boolean;
+}
+
+export interface StyleOption {
+  id: string;
+  label: string;
+  summary: string;
+}
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export type Fetcher = <T>(path: string, init?: RequestInit) => Promise<T>;
+
+export async function request<T>(token: string | null, path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (init.body) headers.set("Content-Type", "application/json");
+  const r = await fetch(path, { ...init, headers });
+  if (!r.ok) {
+    let detail = `Request failed (${r.status})`;
+    try {
+      const body = await r.json();
+      if (typeof body?.detail === "string") detail = body.detail;
+      else if (Array.isArray(body?.detail) && body.detail[0]?.msg) detail = String(body.detail[0].msg);
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(r.status, detail);
+  }
+  return (await r.json()) as T;
+}
+
+/** Returns a fetch function that attaches a fresh Clerk token to each request. */
+export function useApi(): Fetcher {
+  const { getToken } = useAuth();
+  return useCallback(
+    async <T,>(path: string, init?: RequestInit) => {
+      const token = await getToken({ template: JWT_TEMPLATE });
+      return request<T>(token, path, init);
+    },
+    [getToken],
+  );
+}
