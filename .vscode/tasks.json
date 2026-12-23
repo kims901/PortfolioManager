@@ -1,0 +1,13 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "install", "type": "shell", "command": "uv sync && npm ci --prefix frontend && npm ci --omit=dev --prefix backend/mcp_servers/node", "problemMatcher": [] },
+    { "label": "backend: local server", "type": "shell", "command": "uv run python -m backend.local_server", "isBackground": true, "problemMatcher": [] },
+    { "label": "frontend: dev", "type": "shell", "command": "npm run dev", "options": { "cwd": "${workspaceFolder}/frontend" }, "isBackground": true, "problemMatcher": [] },
+    { "label": "dev: everything", "dependsOn": ["backend: local server", "frontend: dev"], "problemMatcher": [] },
+    { "label": "local mocked cycle", "type": "shell", "command": "uv run python -m backend.agents.local_cycle", "problemMatcher": [] },
+    { "label": "test: backend", "type": "shell", "command": "uv run pytest -q", "group": "test", "problemMatcher": [] },
+    { "label": "test: frontend", "type": "shell", "command": "npm test", "options": { "cwd": "${workspaceFolder}/frontend" }, "group": "test", "problemMatcher": [] },
+    { "label": "check: all", "type": "shell", "command": "./scripts/check.sh", "group": { "kind": "test", "isDefault": true }, "problemMatcher": [] }
+  ]
+}

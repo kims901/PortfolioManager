@@ -1,0 +1,454 @@
+"""Portfolio Manager HTTP API (FastAPI, run on Lambda through Mangum).
+
+Every route except /api/health needs a verified Clerk token, and every query is
+limited to the user in that token.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Any, Literal
+
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+from backend.api.deps import (
+    current_user,
+    get_app_settings,
+    get_clerk,
+    get_limiter,
+    get_memory,
+    get_prices,
+    get_repo,
+    get_schedules,
+)
+from backend.shared.auth import Principal
+from backend.shared.clerk import ClerkClient
+from backend.shared.config import INITIAL_BALANCE, MODEL_LABELS, Settings, user_models
+from backend.shared.db import AccountMissing, Repository, new_id
+from backend.shared.invoke import invoke_async
+from backend.shared.limits import LimitExceeded, Locks, RateLimiter
+from backend.shared.market_data import PriceService
+from backend.shared.market_hours import is_market_open, next_open
+from backend.shared.memory_store import MemoryStore
+from backend.shared.money import iso, money
+from backend.shared.schedules import PRESETS, ScheduleConfig, ScheduleManager
+from backend.shared.styles import STYLES, style_list
+
+LOG_COLORS = {
+    "trace": "#87CEEB",
+    "agent": "#00dddd",
+    "function": "#00dd00",
+    "generation": "#dddd00",
+    "response": "#aa00dd",
+    "account": "#dd0000",
+    "mcp_tools": "#209dd7",
+}
+DEFAULT_LOG_COLOR = "#87CEEB"
+ACTIVE_STATUSES = {"queued", "running"}
+
+app = FastAPI(title="Portfolio Manager API", docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.middleware("http")
+async def no_store(request: Request, call_next: Any) -> Any:
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@app.exception_handler(LimitExceeded)
+async def limit_handler(_request: Request, exc: LimitExceeded) -> JSONResponse:
+    return JSONResponse(status_code=429, content={"detail": str(exc)}, headers={"Retry-After": str(exc.retry_after)})
+
+
+@app.exception_handler(AccountMissing)
+async def missing_handler(_request: Request, _exc: AccountMissing) -> JSONResponse:
+    return JSONResponse(status_code=404, content={"detail": "Account not set up yet"})
+
+
+def _num(value: Any) -> float | None:
+    """JSON numbers for display. Amounts are stored and calculated as Decimal."""
+    return float(value) if value is not None else None
+
+
+def _active_run(repo: Repository, user_id: str) -> dict[str, Any] | None:
+    for run in repo.list_runs(user_id, limit=3):
+        if run.get("status") in ACTIVE_STATUSES:
+            return {"run_id": run["run_id"], "status": run["status"], "mode": run.get("mode")}
+    return None
+
+
+# ----------------------------------------------------------------------------- public
+
+
+@app.get("/api/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+# ----------------------------------------------------------------------------- profile
+
+
+@app.post("/api/me")
+def me(user: Principal = Depends(current_user), repo: Repository = Depends(get_repo)) -> dict[str, Any]:
+    """Called after every sign-in. Creates the user's one account the first time only."""
+    created = repo.ensure_account(user.user_id)
+    account = repo.get_account(user.user_id)
+    return {"created": created, "onboarded": bool(account.get("onboarded")), "style": account.get("style")}
+
+
+@app.get("/api/styles")
+def styles(_user: Principal = Depends(current_user)) -> list[dict[str, str]]:
+    return style_list()
+
+
+class OnboardingBody(BaseModel):
+    style: Literal["patience", "bold", "systematic", "crypto"]
+
+
+@app.post("/api/onboarding")
+def onboarding(
+    body: OnboardingBody,
+    user: Principal = Depends(current_user),
+    repo: Repository = Depends(get_repo),
+    prices: PriceService = Depends(get_prices),
+) -> dict[str, Any]:
+    repo.ensure_account(user.user_id)
+    if not repo.onboard(user.user_id, body.style, STYLES[body.style]["strategy"]):
+        raise HTTPException(status_code=409, detail="A starting style was already chosen")
+    repo.record_value(user.user_id, Decimal(INITIAL_BALANCE), reason="start")
+    return {"onboarded": True, "style": body.style}
+
+
+# ----------------------------------------------------------------------------- dashboard
+
+
+@app.get("/api/market")
+def market(_user: Principal = Depends(current_user), prices: PriceService = Depends(get_prices)) -> dict[str, Any]:
+    simulator = prices.source == "simulator"
+    return {"source": prices.source, "is_market_open": is_market_open(simulator), "next_open": next_open()}
+
+
+@app.get("/api/portfolio")
+def portfolio(
+    user: Principal = Depends(current_user),
+    repo: Repository = Depends(get_repo),
+    prices: PriceService = Depends(get_prices),
+    settings: Settings = Depends(get_app_settings),
+) -> dict[str, Any]:
+    from backend.shared.portfolio import value_holdings
+
+    account = repo.get_account(user.user_id)
+    valued = value_holdings(account, prices)
+    value = Decimal(valued["portfolio_value"])
+    start = Decimal(INITIAL_BALANCE)
+    model, researcher_model = user_models(account, settings)
+    simulator = prices.source == "simulator"
+    return {
+        "onboarded": bool(account.get("onboarded")),
+        "style": account.get("style"),
+        "model": model,
+        "model_label": MODEL_LABELS.get(model, model),
+        "researcher_model": researcher_model,
+        "researcher_model_label": MODEL_LABELS.get(researcher_model, researcher_model),
+        "cash": _num(valued["cash"]),
+        "portfolio_value": _num(value),
+        "pnl": _num(money(value - start)),
+        "total_return_pct": _num(((value - start) / start * 100).quantize(Decimal("0.01"))),
+        "holdings": [{k: (_num(v) if isinstance(v, Decimal) else v) for k, v in h.items()} for h in valued["holdings"]],
+        "prices_unavailable": valued["prices_unavailable"],
+        "time_series": [{"t": p["ts"], "value": _num(p["value"])} for p in repo.value_history(user.user_id)],
+        "strategy": account.get("strategy") or "",
+        "strategy_version": int(account.get("strategy_version") or 0),
+        "latest_appraisal": account.get("latest_appraisal") or "",
+        "next_mode": account.get("next_mode") or "trade",
+        "market": {"source": prices.source, "is_market_open": is_market_open(simulator)},
+        "active_run": _active_run(repo, user.user_id),
+    }
+
+
+@app.get("/api/trades")
+def trades(
+    limit: int = Query(default=30, ge=1, le=200),
+    user: Principal = Depends(current_user),
+    repo: Repository = Depends(get_repo),
+) -> list[dict[str, Any]]:
+    rows = repo.list_trades(user.user_id, limit=limit)
+    return [
+        {
+            "trade_id": t["trade_id"],
+            "symbol": t["symbol"],
+            "side": t["side"],
+            "quantity": int(t["quantity"]),
+            "price": _num(t["price"]),
+            "total": _num(t["total"]),
+            "realized_pnl": _num(t.get("realized_pnl")),
+            "rationale": t["rationale"],
+            "timestamp": t["timestamp"],
+            "run_id": t.get("run_id"),
+        }
+        for t in reversed(rows)
+    ]
+
+
+@app.get("/api/activity")
+def activity(
+    last_n: int = Query(default=40, ge=1, le=200),
+    user: Principal = Depends(current_user),
+    repo: Repository = Depends(get_repo),
+) -> dict[str, Any]:
+    logs = [
+        {
+            "datetime": row["datetime"],
+            "type": row["type"],
+            "message": row["message"],
+            "color": LOG_COLORS.get(row["type"], DEFAULT_LOG_COLOR),
+            "run_id": row.get("run_id"),
+        }
+        for row in repo.read_logs(user.user_id, last_n)
+    ]
+    return {"logs": logs, "active_run": _active_run(repo, user.user_id)}
+
+
+@app.get("/api/strategy")
+def strategy(user: Principal = Depends(current_user), repo: Repository = Depends(get_repo)) -> dict[str, Any]:
+    account = repo.get_account(user.user_id)
+    history = [
+        {
+            "version": int(s["version"]),
+            "strategy": s["strategy"],
+            "reason": s.get("reason") or "",
+            "run_id": s.get("run_id"),
+            "created_at": s["created_at"],
+            "portfolio_value": _num(s.get("portfolio_value")),
+            "source": s.get("source", "trader"),
+        }
+        for s in repo.strategy_history(user.user_id)
+    ]
+    return {
+        "current": account.get("strategy") or "",
+        "version": int(account.get("strategy_version") or 0),
+        "history": list(reversed(history)),
+    }
+
+
+# ----------------------------------------------------------------------------- runs
+
+
+@app.post("/api/runs", status_code=202)
+def run_now(
+    user: Principal = Depends(current_user),
+    repo: Repository = Depends(get_repo),
+    limiter: RateLimiter = Depends(get_limiter),
+    settings: Settings = Depends(get_app_settings),
+) -> dict[str, Any]:
+    """Starts a run and returns at once with its ID. The Planner does the work."""
+    account = repo.get_account(user.user_id)
+    if not account.get("onboarded"):
+        raise HTTPException(status_code=409, detail="Pick a starting style first")
+    if Locks(repo).holder(user.user_id, "run") or _active_run(repo, user.user_id):
+        raise HTTPException(status_code=409, detail="A run is already in progress")
+    limiter.check(user.user_id, "run_now")
+    if limiter.runs_today(user.user_id) >= settings.daily_run_cap:
+        raise LimitExceeded(f"Daily limit of {settings.daily_run_cap} agent runs reached.", retry_after=3600)
+    run_id = new_id("r-")
+    repo.put_run(user.user_id, run_id, status="queued", trigger="run_now", queued_at=iso())
+    try:
+        invoke_async(settings.planner_function, {"user_id": user.user_id, "trigger": "run_now", "run_id": run_id})
+    except Exception as e:
+        repo.update_run(user.user_id, run_id, status="failed", error="Could not start the run")
+        raise HTTPException(status_code=503, detail="Could not start the run") from e
+    return {"run_id": run_id, "status": "queued"}
+
+
+def _run_view(run: dict[str, Any]) -> dict[str, Any]:
+    keys = (
+        "run_id",
+        "status",
+        "mode",
+        "trigger",
+        "model",
+        "researcher_model",
+        "created_at",
+        "started_at",
+        "finished_at",
+        "focus",
+        "brief",
+        "appraisal",
+        "error",
+        "trades",
+        "followups",
+        "tokens",
+        "duration_s",
+    )
+    out = {k: run.get(k) for k in keys}
+    for k in ("trades", "followups", "tokens"):
+        value = out[k]
+        out[k] = int(str(value)) if value is not None else None
+    out["duration_s"] = _num(out["duration_s"])
+    return out
+
+
+@app.get("/api/runs")
+def runs(
+    limit: int = Query(default=20, ge=1, le=100),
+    user: Principal = Depends(current_user),
+    repo: Repository = Depends(get_repo),
+) -> list[dict[str, Any]]:
+    return [_run_view(r) for r in repo.list_runs(user.user_id, limit)]
+
+
+@app.get("/api/runs/{run_id}")
+def run_detail(run_id: str, user: Principal = Depends(current_user), repo: Repository = Depends(get_repo)) -> Any:
+    run = repo.get_run(user.user_id, run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return _run_view(run)
+
+
+# ----------------------------------------------------------------------------- schedule
+
+
+@app.get("/api/schedule")
+def get_schedule(
+    user: Principal = Depends(current_user),
+    repo: Repository = Depends(get_repo),
+    settings: Settings = Depends(get_app_settings),
+) -> dict[str, Any]:
+    raw = repo.get_account(user.user_id).get("schedule")
+    cfg = ScheduleConfig.model_validate(raw) if raw else None
+    return {
+        "config": cfg.model_dump() if cfg else None,
+        "next_run": cfg.next_run() if cfg else None,
+        "presets": PRESETS,
+        "default_minutes": settings.run_every_n_minutes,
+        "min_minutes": 15,
+        "runs_today": RateLimiter(repo).runs_today(user.user_id),
+        "daily_cap": settings.daily_run_cap,
+    }
+
+
+@app.put("/api/schedule")
+def put_schedule(
+    body: ScheduleConfig,
+    user: Principal = Depends(current_user),
+    repo: Repository = Depends(get_repo),
+    schedules: ScheduleManager = Depends(get_schedules),
+    limiter: RateLimiter = Depends(get_limiter),
+) -> dict[str, Any]:
+    limiter.check(user.user_id, "schedule_change")
+    repo.get_account(user.user_id)
+    body.updated_at = iso()
+    schedules.upsert(user.user_id, body)
+    repo.update_settings(user.user_id, schedule=body.model_dump())
+    return {"config": body.model_dump(), "next_run": body.next_run()}
+
+
+@app.delete("/api/schedule")
+def delete_schedule(
+    user: Principal = Depends(current_user),
+    repo: Repository = Depends(get_repo),
+    schedules: ScheduleManager = Depends(get_schedules),
+    limiter: RateLimiter = Depends(get_limiter),
+) -> dict[str, Any]:
+    limiter.check(user.user_id, "schedule_change")
+    schedules.delete(user.user_id)
+    repo.update_settings(user.user_id, schedule=None)
+    return {"config": None}
+
+
+# ----------------------------------------------------------------------------- settings
+
+
+@app.get("/api/settings")
+def get_user_settings(
+    user: Principal = Depends(current_user),
+    repo: Repository = Depends(get_repo),
+    settings: Settings = Depends(get_app_settings),
+) -> dict[str, Any]:
+    from backend.shared.secrets import get_secret
+
+    account = repo.get_account(user.user_id)
+    trader_model, researcher_model = user_models(account, settings)
+    return {
+        "use_many_models": settings.use_many_models,
+        "trader_model": trader_model,
+        "researcher_model": researcher_model,
+        "models": [{"id": m, "label": MODEL_LABELS.get(m, m)} for m in settings.allowed_models],
+        "pushover_configured": bool(account.get("pushover_user_key")),
+        "push_available": bool(get_secret("PUSHOVER_TOKEN")),
+    }
+
+
+class SettingsBody(BaseModel):
+    trader_model: str | None = None
+    researcher_model: str | None = None
+    pushover_user_key: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9]*$")
+
+
+@app.put("/api/settings")
+def put_user_settings(
+    body: SettingsBody,
+    user: Principal = Depends(current_user),
+    repo: Repository = Depends(get_repo),
+    settings: Settings = Depends(get_app_settings),
+    limiter: RateLimiter = Depends(get_limiter),
+) -> dict[str, Any]:
+    limiter.check(user.user_id, "settings_change")
+    fields: dict[str, Any] = {}
+    for role in ("trader_model", "researcher_model"):
+        chosen = getattr(body, role)
+        if chosen is not None:
+            if not settings.use_many_models or chosen not in settings.allowed_models:
+                raise HTTPException(status_code=400, detail="That model is not available")
+            fields[role] = chosen
+    if body.pushover_user_key is not None:
+        fields["pushover_user_key"] = body.pushover_user_key
+    if fields:
+        repo.update_settings(user.user_id, **fields)
+    return {"saved": sorted(fields)}
+
+
+class ConfirmBody(BaseModel):
+    confirm: str
+
+
+@app.post("/api/account/reset")
+def reset_account(
+    body: ConfirmBody,
+    user: Principal = Depends(current_user),
+    repo: Repository = Depends(get_repo),
+    memory: MemoryStore = Depends(get_memory),
+    limiter: RateLimiter = Depends(get_limiter),
+) -> dict[str, Any]:
+    if body.confirm != "RESET":
+        raise HTTPException(status_code=400, detail='Type "RESET" to confirm')
+    limiter.check(user.user_id, "reset")
+    if Locks(repo).holder(user.user_id, "run"):
+        raise HTTPException(status_code=409, detail="Wait for the current run to finish")
+    repo.reset_account(user.user_id)
+    memory.delete_all(user.user_id)
+    return {"reset": True}
+
+
+@app.delete("/api/account")
+def delete_account(
+    body: ConfirmBody,
+    user: Principal = Depends(current_user),
+    repo: Repository = Depends(get_repo),
+    memory: MemoryStore = Depends(get_memory),
+    schedules: ScheduleManager = Depends(get_schedules),
+    clerk: ClerkClient = Depends(get_clerk),
+) -> dict[str, Any]:
+    """Removes the schedule, all data, the memory and the Clerk user."""
+    if body.confirm != "DELETE":
+        raise HTTPException(status_code=400, detail='Type "DELETE" to confirm')
+    schedules.delete(user.user_id)
+    repo.delete_user(user.user_id)
+    memory.delete_all(user.user_id)
+    if not clerk.delete_user(user.user_id):
+        raise HTTPException(status_code=502, detail="Your data was deleted, but the sign-in account could not be")
+    return {"deleted": True}

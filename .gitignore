@@ -221,3 +221,18 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ---- Portfolio Manager ----
+node_modules/
+frontend/dist/
+.env
+.env.*
+!.env.example
+frontend/.env.local
+*.db
+*.db-wal
+*.db-shm
+/reference/
+.mcp-massive/
+cdk.out/
+.DS_Store

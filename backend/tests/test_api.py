@@ -1,0 +1,311 @@
+"""API: authentication, per-user isolation, onboarding, runs, schedules, settings, reset and delete."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from typing import Any
+from unittest import mock
+
+import boto3
+import jwt
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
+
+from backend.api import app as app_module
+from backend.api.app import app
+from backend.api.deps import get_clerk, get_schedules, get_verifier
+from backend.shared.auth import TokenVerifier, issuer_from_publishable_key
+from backend.shared.config import get_settings
+from backend.shared.memory_store import memory_key
+from backend.shared.schedules import ScheduleManager, schedule_name
+
+KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+OTHER_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+class FakeJwks:
+    def get_signing_key_from_jwt(self, _token: str) -> Any:
+        return mock.Mock(key=KEY.public_key())
+
+
+def token(user: str = "user_alice", **overrides: Any) -> str:
+    now = int(time.time())
+    claims = {
+        "sub": user,
+        "iss": "https://clerk.test.example",
+        "aud": "portfolio-manager-api",
+        "azp": "https://app.example.com",
+        "iat": now,
+        "nbf": now - 5,
+        "exp": now + 60,
+        "sid": "sess_1",
+    }
+    claims.update(overrides)
+    signing_key = overrides.pop("_key", KEY) if "_key" in overrides else KEY
+    claims.pop("_key", None)
+    return jwt.encode(claims, signing_key, algorithm="RS256")
+
+
+def auth(user: str = "user_alice", **kw: Any) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token(user, **kw)}"}
+
+
+class FakeClerk:
+    def __init__(self) -> None:
+        self.deleted: list[str] = []
+
+    def delete_user(self, user_id: str) -> bool:
+        self.deleted.append(user_id)
+        return True
+
+
+@pytest.fixture
+def client(repo, prices):
+    boto3.client("scheduler", region_name="us-east-1").create_schedule_group(Name=get_settings().schedule_group)
+    clerk = FakeClerk()
+    app.dependency_overrides[get_verifier] = lambda: TokenVerifier(get_settings(), jwks_client=FakeJwks())
+    app.dependency_overrides[get_schedules] = lambda: ScheduleManager()
+    app.dependency_overrides[get_clerk] = lambda: clerk
+    with TestClient(app) as c:
+        c.clerk = clerk  # type: ignore[attr-defined]
+        yield c
+    app.dependency_overrides.clear()
+
+
+def onboard(client: TestClient, user: str = "user_alice") -> None:
+    assert client.post("/api/me", headers=auth(user)).status_code == 200
+    assert client.post("/api/onboarding", json={"style": "patience"}, headers=auth(user)).status_code == 200
+
+
+# ---------------------------------------------------------------- auth
+
+
+def test_health_is_public(client):
+    r = client.get("/api/health")
+    assert r.status_code == 200 and r.json() == {"status": "ok"}
+    assert r.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("path", ["/api/portfolio", "/api/trades", "/api/schedule", "/api/settings", "/api/runs"])
+def test_protected_routes_need_a_token(client, path):
+    assert client.get(path).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"aud": "someone-else"},
+        {"iss": "https://evil.example"},
+        {"azp": "https://evil.example"},
+        {"exp": int(time.time()) - 60},
+        {"nbf": int(time.time()) + 600},
+        {"sub": "not-a-user"},
+        {"_key": OTHER_KEY},
+    ],
+)
+def test_bad_tokens_are_rejected(client, bad):
+    assert client.post("/api/me", headers=auth(**bad)).status_code == 401
+
+
+def test_issuer_is_derived_from_publishable_key():
+    import base64
+
+    pk = "pk_test_" + base64.b64encode(b"clever-cat-12.clerk.accounts.dev$").decode().rstrip("=")
+    assert issuer_from_publishable_key(pk) == "https://clever-cat-12.clerk.accounts.dev"
+
+
+def test_user_id_comes_from_token_not_request(client):
+    onboard(client)
+    r = client.get("/api/portfolio?user_id=user_bob", headers=auth("user_alice") | {"X-User-Id": "user_bob"})
+    assert r.status_code == 200 and r.json()["onboarded"] is True
+    assert client.get("/api/portfolio", headers=auth("user_bob")).status_code == 404
+
+
+# ---------------------------------------------------------------- first login
+
+
+def test_first_login_creates_exactly_one_trader(client, repo):
+    results: list[bool] = []
+    barrier = threading.Barrier(6)
+
+    def login() -> None:
+        barrier.wait()
+        results.append(client.post("/api/me", headers=auth("user_carol")).json()["created"])
+
+    threads = [threading.Thread(target=login) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(results) == [False] * 5 + [True]
+    assert repo.all_user_ids() == ["user_carol"]
+
+
+def test_style_can_be_picked_only_once(client):
+    onboard(client)
+    r = client.post("/api/onboarding", json={"style": "bold"}, headers=auth())
+    assert r.status_code == 409
+    assert client.get("/api/strategy", headers=auth()).json()["version"] == 1
+
+
+# ---------------------------------------------------------------- isolation
+
+
+def test_users_cannot_see_each_others_data(client, repo, prices):
+    from backend.mcp_servers.accounts_service import AccountsService
+
+    onboard(client, "user_alice")
+    onboard(client, "user_bob")
+    AccountsService(repo, prices, "user_alice", "r-1").trade("buy", "AAPL", 2, "alice only")
+    repo.write_log("user_alice", "account", "alice secret log")
+    repo.put_run("user_alice", "r-alice", status="succeeded")
+
+    bob = auth("user_bob")
+    assert client.get("/api/trades", headers=bob).json() == []
+    assert all("alice" not in row["message"] for row in client.get("/api/activity", headers=bob).json()["logs"])
+    assert client.get("/api/runs/r-alice", headers=bob).status_code == 404
+    assert [r["run_id"] for r in client.get("/api/runs", headers=bob).json()] == []
+    assert client.get("/api/portfolio", headers=bob).json()["holdings"] == []
+    assert len(client.get("/api/trades", headers=auth("user_alice")).json()) == 1
+
+    # Bob resets and deletes his own account; Alice's data is untouched.
+    assert client.post("/api/account/reset", json={"confirm": "RESET"}, headers=bob).status_code == 200
+    assert client.request("DELETE", "/api/account", json={"confirm": "DELETE"}, headers=bob).status_code == 200
+    assert len(repo.list_trades("user_alice")) == 1 and repo.find_account("user_alice") is not None
+
+
+# ---------------------------------------------------------------- runs
+
+
+def test_run_now_returns_immediately_with_run_id(client, repo):
+    onboard(client)
+    with mock.patch.object(app_module, "invoke_async") as invoke:
+        r = client.post("/api/runs", headers=auth())
+        assert r.status_code == 202
+        run_id = r.json()["run_id"]
+        invoke.assert_called_once()
+        payload = invoke.call_args.args[1]
+        assert payload == {"user_id": "user_alice", "trigger": "run_now", "run_id": run_id}
+        assert client.post("/api/runs", headers=auth()).status_code == 409  # already queued
+    assert repo.get_run("user_alice", run_id)["status"] == "queued"
+    assert client.get("/api/activity", headers=auth()).json()["active_run"]["run_id"] == run_id
+
+
+def test_run_now_requires_a_style(client):
+    client.post("/api/me", headers=auth())
+    assert client.post("/api/runs", headers=auth()).status_code == 409
+
+
+# ---------------------------------------------------------------- schedule
+
+
+def test_schedule_create_pause_change_delete(client):
+    onboard(client)
+    sched = boto3.client("scheduler", region_name="us-east-1")
+    group = get_settings().schedule_group
+
+    r = client.put("/api/schedule", json={"enabled": True, "kind": "interval", "minutes": 60}, headers=auth())
+    assert r.status_code == 200 and r.json()["next_run"]
+    s = sched.get_schedule(Name=schedule_name("user_alice"), GroupName=group)
+    assert s["ScheduleExpression"] == "rate(60 minutes)" and s["State"] == "ENABLED"
+    assert s["ScheduleExpressionTimezone"] == "America/New_York"
+    assert json.loads(s["Target"]["Input"]) == {"user_id": "user_alice", "trigger": "schedule"}
+
+    client.put(
+        "/api/schedule",
+        json={"enabled": False, "kind": "cron", "cron": "0 10-15 ? * MON-FRI *", "timezone": "Europe/London"},
+        headers=auth(),
+    )
+    s = sched.get_schedule(Name=schedule_name("user_alice"), GroupName=group)
+    assert s["State"] == "DISABLED" and s["ScheduleExpression"] == "cron(0 10-15 ? * MON-FRI *)"
+
+    assert client.delete("/api/schedule", headers=auth()).status_code == 200
+    with pytest.raises(sched.exceptions.ResourceNotFoundException):
+        sched.get_schedule(Name=schedule_name("user_alice"), GroupName=group)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"enabled": True, "kind": "interval", "minutes": 5},
+        {"enabled": True, "kind": "cron", "cron": "*/5 * ? * * *"},
+        {"enabled": True, "kind": "cron", "cron": "0 9 * * * *"},
+        {"enabled": True, "kind": "interval", "minutes": 60, "timezone": "Mars/Olympus"},
+    ],
+)
+def test_bad_schedules_are_rejected(client, body):
+    onboard(client)
+    assert client.put("/api/schedule", json=body, headers=auth()).status_code == 422
+
+
+# ---------------------------------------------------------------- settings, reset, delete
+
+
+def test_model_choice_only_when_many_models_enabled(client):
+    onboard(client)
+    s = client.get("/api/settings", headers=auth()).json()
+    assert s["use_many_models"] is False and [m["id"] for m in s["models"]] == ["gpt-5.4-mini"]
+    assert s["trader_model"] == "gpt-5.4-mini" and s["researcher_model"] == "gpt-5.4-mini"
+    assert client.put("/api/settings", json={"trader_model": "gpt-5.5"}, headers=auth()).status_code == 400
+    assert client.put("/api/settings", json={"researcher_model": "gpt-5.5"}, headers=auth()).status_code == 400
+    assert client.put("/api/settings", json={"pushover_user_key": "abc123"}, headers=auth()).status_code == 200
+    assert client.get("/api/settings", headers=auth()).json()["pushover_configured"] is True
+
+
+def test_trader_and_researcher_models_are_set_separately(client, repo, monkeypatch):
+    from backend.shared.config import user_models
+
+    monkeypatch.setenv("USE_MANY_MODELS", "true")
+    get_settings.cache_clear()
+    try:
+        onboard(client)
+        body = {"trader_model": "gpt-5.5", "researcher_model": "grok-4.3"}
+        assert client.put("/api/settings", json=body, headers=auth()).status_code == 200
+        s = client.get("/api/settings", headers=auth()).json()
+        assert (s["trader_model"], s["researcher_model"]) == ("gpt-5.5", "grok-4.3")
+        p = client.get("/api/portfolio", headers=auth()).json()
+        assert (p["model"], p["researcher_model"]) == ("gpt-5.5", "grok-4.3")
+        assert client.put("/api/settings", json={"researcher_model": "not-a-model"}, headers=auth()).status_code == 400
+        # An older account with only the single "model" field uses it for both roles.
+        assert user_models({"model": "gpt-5.5"}, get_settings()) == ("gpt-5.5", "gpt-5.5")
+    finally:
+        monkeypatch.delenv("USE_MANY_MODELS")
+        get_settings.cache_clear()
+
+
+def test_reset_needs_confirmation_and_clears_everything(client, repo, prices):
+    from backend.mcp_servers.accounts_service import AccountsService
+
+    onboard(client)
+    AccountsService(repo, prices, "user_alice", "r-1").trade("buy", "AAPL", 2, "x")
+    s3 = boto3.client("s3", region_name="us-east-1")
+    s3.put_object(Bucket=get_settings().memory_bucket, Key=memory_key("user_alice"), Body=b"db")
+
+    assert client.post("/api/account/reset", json={"confirm": "yes"}, headers=auth()).status_code == 400
+    assert client.post("/api/account/reset", json={"confirm": "RESET"}, headers=auth()).status_code == 200
+    p = client.get("/api/portfolio", headers=auth()).json()
+    assert p["onboarded"] is False and p["cash"] == 10000 and p["holdings"] == []
+    assert client.get("/api/trades", headers=auth()).json() == []
+    assert client.get("/api/strategy", headers=auth()).json()["history"] == []
+    versions = s3.list_object_versions(Bucket=get_settings().memory_bucket, Prefix="memory/user_alice/")
+    assert not versions.get("Versions")
+    assert client.post("/api/onboarding", json={"style": "crypto"}, headers=auth()).status_code == 200
+
+
+def test_delete_account_removes_schedule_data_memory_and_clerk_user(client, repo):
+    onboard(client)
+    client.put("/api/schedule", json={"enabled": True, "kind": "interval", "minutes": 30}, headers=auth())
+    s3 = boto3.client("s3", region_name="us-east-1")
+    s3.put_object(Bucket=get_settings().memory_bucket, Key=memory_key("user_alice"), Body=b"db")
+    r = client.request("DELETE", "/api/account", json={"confirm": "DELETE"}, headers=auth())
+    assert r.status_code == 200
+    assert repo.find_account("user_alice") is None
+    assert client.clerk.deleted == ["user_alice"]
+    assert not s3.list_object_versions(Bucket=get_settings().memory_bucket, Prefix="memory/user_alice/").get("Versions")
+    with pytest.raises(Exception):
+        boto3.client("scheduler", region_name="us-east-1").get_schedule(
+            Name=schedule_name("user_alice"), GroupName=get_settings().schedule_group
+        )

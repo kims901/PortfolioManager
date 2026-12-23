@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" font-family="Inter, -apple-system, Segoe UI, Roboto, Arial, sans-serif" role="img" aria-labelledby="t">
+  <title id="t">Illustration of one run: a planner picks a focus, a researcher gathers sources, and a trader decides</title>
+  <!-- Original illustration of the Planner, Researcher and Trader flow. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#eef3ff"/>
+      <stop offset="1" stop-color="#e8f7f0"/>
+    </linearGradient>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#0f172a" flood-opacity="0.1"/>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10z" fill="#94a3b8"/>
+    </marker>
+  </defs>
+  <rect width="640" height="420" rx="18" fill="url(#bg)"/>
+  <g stroke="#94a3b8" stroke-width="2" stroke-dasharray="5 6" fill="none" marker-end="url(#arrow)">
+    <path d="M196 116 C250 116 260 116 300 116"/>
+    <path d="M410 170 C410 205 410 215 410 240"/>
+    <path d="M300 300 C260 300 240 300 200 300"/>
+  </g>
+  <!-- Planner -->
+  <g filter="url(#sh)"><rect x="36" y="64" width="160" height="104" rx="14" fill="#fff"/></g>
+  <rect x="54" y="82" width="34" height="34" rx="9" fill="#eef3ff"/>
+  <path d="M63 99h16M63 92h10M63 106h13" stroke="#2563eb" stroke-width="2.4" stroke-linecap="round"/>
+  <text x="54" y="138" font-size="15" font-weight="700" fill="#0f172a">Planner</text>
+  <text x="54" y="156" font-size="11.5" fill="#64748b">Picks today's focus</text>
+  <!-- Researcher -->
+  <g filter="url(#sh)"><rect x="300" y="44" width="220" height="126" rx="14" fill="#fff"/></g>
+  <rect x="318" y="62" width="34" height="34" rx="9" fill="#ecfeff"/>
+  <circle cx="333" cy="77" r="7" fill="none" stroke="#0e7490" stroke-width="2.4"/>
+  <path d="M338 82l6 6" stroke="#0e7490" stroke-width="2.4" stroke-linecap="round"/>
+  <text x="362" y="84" font-size="15" font-weight="700" fill="#0f172a">Researcher</text>
+  <rect x="318" y="108" width="184" height="8" rx="4" fill="#e2e8f0"/>
+  <rect x="318" y="124" width="150" height="8" rx="4" fill="#e2e8f0"/>
+  <rect x="318" y="140" width="62" height="16" rx="8" fill="#eef3ff"/><text x="326" y="152" font-size="9.5" font-weight="600" fill="#2563eb">3 sources</text>
+  <rect x="386" y="140" width="66" height="16" rx="8" fill="#e8f7f0"/><text x="394" y="152" font-size="9.5" font-weight="600" fill="#047857">dated brief</text>
+  <!-- Trader -->
+  <g filter="url(#sh)"><rect x="300" y="240" width="220" height="132" rx="14" fill="#fff"/></g>
+  <rect x="318" y="258" width="34" height="34" rx="9" fill="#e8f7f0"/>
+  <path d="M325 283l7-8 5 4 8-11" fill="none" stroke="#047857" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="362" y="280" font-size="15" font-weight="700" fill="#0f172a">Trader</text>
+  <rect x="318" y="306" width="34" height="16" rx="8" fill="#e8f7f0"/><text x="324" y="318" font-size="9.5" font-weight="700" fill="#047857">BUY</text>
+  <text x="360" y="318" font-size="11" font-weight="700" fill="#0f172a">10 AAPL</text>
+  <text x="318" y="342" font-size="10.5" fill="#64748b">Written rationale for every trade</text>
+  <text x="318" y="358" font-size="10.5" fill="#64748b">and a short appraisal of the run</text>
+  <!-- Strategy -->
+  <g filter="url(#sh)"><rect x="36" y="248" width="164" height="104" rx="14" fill="#fff"/></g>
+  <rect x="54" y="266" width="34" height="34" rx="9" fill="#f5f3ff"/>
+  <path d="M71 274v8l6 4" fill="none" stroke="#7c3aed" stroke-width="2.4" stroke-linecap="round"/>
+  <circle cx="71" cy="283" r="10" fill="none" stroke="#7c3aed" stroke-width="2.4"/>
+  <text x="54" y="322" font-size="15" font-weight="700" fill="#0f172a">Strategy v4</text>
+  <text x="54" y="340" font-size="11.5" fill="#64748b">Updated from results</text>
+</svg>

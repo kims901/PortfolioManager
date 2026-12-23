@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600" preserveAspectRatio="xMidYMid slice">
+  <!-- Original decorative artwork for Portfolio Manager: grid, rising lines and soft light. -->
+  <defs>
+    <radialGradient id="glowA" cx="85%" cy="10%" r="60%">
+      <stop offset="0" stop-color="#3b82f6" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#3b82f6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB" cx="10%" cy="110%" r="55%">
+      <stop offset="0" stop-color="#10b981" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#10b981" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="lineA" x1="0" x2="1">
+      <stop offset="0" stop-color="#60a5fa" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#60a5fa" stop-opacity="0.65"/>
+      <stop offset="1" stop-color="#93c5fd" stop-opacity="0.9"/>
+    </linearGradient>
+    <linearGradient id="lineB" x1="0" x2="1">
+      <stop offset="0" stop-color="#34d399" stop-opacity="0"/>
+      <stop offset="1" stop-color="#6ee7b7" stop-opacity="0.8"/>
+    </linearGradient>
+    <linearGradient id="areaA" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b82f6" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#3b82f6" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M48 0H0V48" fill="none" stroke="#ffffff" stroke-opacity="0.05"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="600" fill="#0b1f44"/>
+  <rect width="1200" height="600" fill="url(#grid)"/>
+  <rect width="1200" height="600" fill="url(#glowA)"/>
+  <rect width="1200" height="600" fill="url(#glowB)"/>
+  <path d="M0 470 C120 460 180 430 260 440 S420 380 520 392 S700 300 800 318 S980 200 1080 190 L1200 150 L1200 600 L0 600Z" fill="url(#areaA)"/>
+  <path d="M0 470 C120 460 180 430 260 440 S420 380 520 392 S700 300 800 318 S980 200 1080 190 L1200 150" fill="none" stroke="url(#lineA)" stroke-width="3"/>
+  <path d="M0 520 C140 512 230 500 330 470 S520 470 610 430 S820 410 920 360 S1100 330 1200 290" fill="none" stroke="url(#lineB)" stroke-width="2" stroke-dasharray="2 8" stroke-linecap="round"/>
+  <g fill="#93c5fd">
+    <circle cx="800" cy="318" r="4" fill-opacity="0.9"/>
+    <circle cx="1080" cy="190" r="5"/>
+    <circle cx="1080" cy="190" r="14" fill-opacity="0.15"/>
+  </g>
+</svg>

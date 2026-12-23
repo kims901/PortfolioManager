@@ -1,0 +1,110 @@
+// Data hooks. Portfolio data refreshes every 30 s, only while the tab is visible
+// (TanStack Query pauses interval refetches in background tabs by default).
+// Activity polls every 3 s, and only while a run is active.
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useApi,
+  type Activity,
+  type Portfolio,
+  type Run,
+  type ScheduleConfig,
+  type ScheduleResponse,
+  type StrategyResponse,
+  type Trade,
+  type UserSettings,
+} from "./api";
+
+export const PORTFOLIO_REFRESH_MS = 30_000;
+export const ACTIVITY_POLL_MS = 3_000;
+
+export function usePortfolio() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["portfolio"],
+    queryFn: () => api<Portfolio>("/api/portfolio"),
+    refetchInterval: PORTFOLIO_REFRESH_MS,
+    refetchIntervalInBackground: false,
+  });
+}
+
+export function useTrades(limit = 30) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["trades", limit],
+    queryFn: () => api<Trade[]>(`/api/trades?limit=${limit}`),
+    refetchInterval: PORTFOLIO_REFRESH_MS,
+    refetchIntervalInBackground: false,
+  });
+}
+
+export function useActivity() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["activity"],
+    queryFn: () => api<Activity>("/api/activity?last_n=60"),
+    refetchInterval: (query) => (query.state.data?.active_run ? ACTIVITY_POLL_MS : false),
+    refetchIntervalInBackground: false,
+  });
+}
+
+export function useStrategy() {
+  const api = useApi();
+  return useQuery({ queryKey: ["strategy"], queryFn: () => api<StrategyResponse>("/api/strategy") });
+}
+
+export function useSchedule() {
+  const api = useApi();
+  return useQuery({ queryKey: ["schedule"], queryFn: () => api<ScheduleResponse>("/api/schedule") });
+}
+
+export function useRuns() {
+  const api = useApi();
+  const activity = useActivity();
+  return useQuery({
+    queryKey: ["runs"],
+    queryFn: () => api<Run[]>("/api/runs?limit=20"),
+    refetchInterval: activity.data?.active_run ? ACTIVITY_POLL_MS : false,
+    refetchIntervalInBackground: false,
+  });
+}
+
+export function useSettings() {
+  const api = useApi();
+  return useQuery({ queryKey: ["settings"], queryFn: () => api<UserSettings>("/api/settings") });
+}
+
+export function useRunNow() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<{ run_id: string; status: string }>("/api/runs", { method: "POST" }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["activity"] });
+      void qc.invalidateQueries({ queryKey: ["runs"] });
+      void qc.invalidateQueries({ queryKey: ["portfolio"] });
+    },
+  });
+}
+
+export function useSaveSchedule() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (cfg: ScheduleConfig) =>
+      api<{ config: ScheduleConfig; next_run: string | null }>("/api/schedule", {
+        method: "PUT",
+        body: JSON.stringify(cfg),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["schedule"] }),
+  });
+}
+
+export function useDeleteSchedule() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api("/api/schedule", { method: "DELETE" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["schedule"] }),
+  });
+}

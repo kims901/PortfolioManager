@@ -1,0 +1,49 @@
+import { fireEvent, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import type { Preset } from "../api";
+import { ScheduleForm, validateSchedule } from "../pages/Schedule";
+import { renderWithProviders } from "./utils";
+
+const presets: Preset[] = [
+  { id: "every_15", label: "Every 15 minutes", kind: "interval", minutes: 15 },
+  { id: "every_60", label: "Every hour", kind: "interval", minutes: 60 },
+  { id: "market_hourly", label: "Hourly on weekdays", kind: "cron", cron: "0 10-15 ? * MON-FRI *" },
+];
+
+describe("schedule form", () => {
+  it("defaults to every hour in New York time and saves", async () => {
+    const onSave = vi.fn();
+    renderWithProviders(<ScheduleForm initial={null} presets={presets} defaultMinutes={60} onSave={onSave} />);
+    await userEvent.click(screen.getByRole("button", { name: "Save schedule" }));
+    expect(onSave).toHaveBeenCalledWith({ enabled: true, kind: "interval", minutes: 60, cron: null, timezone: "America/New_York" });
+  });
+
+  it("rejects intervals under 15 minutes", async () => {
+    const onSave = vi.fn();
+    renderWithProviders(<ScheduleForm initial={null} presets={presets} defaultMinutes={60} onSave={onSave} />);
+    await userEvent.selectOptions(screen.getByLabelText("How often"), "custom");
+    const minutes = screen.getByLabelText("Minutes between runs");
+    fireEvent.change(minutes, { target: { value: "10" } });
+    await userEvent.click(screen.getByRole("button", { name: "Save schedule" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("at least 15 minutes");
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("accepts an advanced cron with a time zone and can pause", async () => {
+    const onSave = vi.fn();
+    renderWithProviders(<ScheduleForm initial={null} presets={presets} defaultMinutes={60} onSave={onSave} />);
+    await userEvent.click(screen.getByLabelText(/Schedule is on/));
+    await userEvent.selectOptions(screen.getByLabelText("How often"), "advanced");
+    const cron = screen.getByLabelText(/Cron expression/);
+    await userEvent.clear(cron);
+    await userEvent.type(cron, "30 9 ? * MON-FRI *");
+    await userEvent.click(screen.getByRole("button", { name: "Save schedule" }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ enabled: false, kind: "cron", cron: "30 9 ? * MON-FRI *" }));
+  });
+
+  it("validates cron shape", () => {
+    expect(validateSchedule({ enabled: true, kind: "cron", minutes: null, cron: "0 9 * *", timezone: "UTC" })).toMatch(/6 fields/);
+    expect(validateSchedule({ enabled: true, kind: "cron", minutes: null, cron: "0 9 * * * *", timezone: "UTC" })).toMatch(/\?/);
+  });
+});

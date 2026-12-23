@@ -1,0 +1,35 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Backend: local server",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "backend.local_server",
+      "cwd": "${workspaceFolder}",
+      "justMyCode": true
+    },
+    {
+      "name": "Backend: mocked Planner cycle",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "backend.agents.local_cycle",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Backend: tests",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": ["-q"],
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Frontend: Chrome",
+      "type": "chrome",
+      "request": "launch",
+      "url": "http://localhost:5173",
+      "webRoot": "${workspaceFolder}/frontend"
+    }
+  ]
+}

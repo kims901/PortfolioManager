@@ -1,0 +1,49 @@
+name: rollback
+
+# Manual: redeploy an earlier commit (its code, templates and site). Data, memory
+# and schedules are kept. Start it from the main branch.
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full 40-character commit SHA to redeploy
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - name: Check the commit
+        id: sha
+        env:
+          COMMIT: ${{ inputs.commit }}
+          REF: ${{ github.ref }}
+        run: |
+          [[ "$REF" == "refs/heads/main" ]] || { echo "::error::Run rollback from the main branch."; exit 1; }
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Give the full 40-character commit SHA."; exit 1; }
+          echo "sha=$COMMIT" >> "$GITHUB_OUTPUT"
+
+  checks:
+    needs: validate
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.validate.outputs.sha }}
+
+  deploy:
+    needs: [validate, checks]
+    uses: ./.github/workflows/_deploy.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      ref: ${{ needs.validate.outputs.sha }}
+    secrets: inherit

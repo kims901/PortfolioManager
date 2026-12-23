@@ -1,0 +1,365 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Portfolio Manager data: DynamoDB tables, the encrypted and versioned memory
+  bucket, and the API keys in Secrets Manager. Tables and the memory bucket are
+  retained if the stack is deleted.
+
+Parameters:
+  OpenAIApiKey:
+    Type: String
+    NoEcho: true
+    MinLength: 1
+  TavilyApiKey:
+    Type: String
+    NoEcho: true
+    MinLength: 1
+  ClerkSecretKey:
+    Type: String
+    NoEcho: true
+    MinLength: 1
+  MassiveApiKey:
+    Type: String
+    NoEcho: true
+    Default: ""
+  PushoverToken:
+    Type: String
+    NoEcho: true
+    Default: ""
+  DeepseekApiKey:
+    Type: String
+    NoEcho: true
+    Default: ""
+  GoogleApiKey:
+    Type: String
+    NoEcho: true
+    Default: ""
+  GrokApiKey:
+    Type: String
+    NoEcho: true
+    Default: ""
+  OpenRouterApiKey:
+    Type: String
+    NoEcho: true
+    Default: ""
+
+Resources:
+  AccountsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      DeletionProtectionEnabled: true
+
+  TradesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      DeletionProtectionEnabled: true
+
+  HistoryTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: ts
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+        - AttributeName: ts
+          KeyType: RANGE
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      DeletionProtectionEnabled: true
+
+  StrategiesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: version
+          AttributeType: N
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+        - AttributeName: version
+          KeyType: RANGE
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      DeletionProtectionEnabled: true
+
+  RunsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: run_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+        - AttributeName: run_id
+          KeyType: RANGE
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      DeletionProtectionEnabled: true
+
+  LogsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      DeletionProtectionEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  LimitsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: key
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+        - AttributeName: key
+          KeyType: RANGE
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      DeletionProtectionEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  MemoryBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-old-memory-versions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+              NewerNoncurrentVersions: 10
+
+  MemoryBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref MemoryBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt MemoryBucket.Arn
+              - !Sub "${MemoryBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # API keys. Values come from GitHub secrets through NoEcho parameters; changing a
+  # GitHub secret and redeploying updates the value here. Lambdas read them at
+  # cold start; only the secret ARNs are in their environment.
+  ClerkSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Portfolio Manager Clerk Backend API key
+      SecretString: !Sub '{"CLERK_SECRET_KEY":"${ClerkSecretKey}"}'
+
+  ModelSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Portfolio Manager LLM provider keys
+      SecretString: !Sub '{"OPENAI_API_KEY":"${OpenAIApiKey}","DEEPSEEK_API_KEY":"${DeepseekApiKey}","GOOGLE_API_KEY":"${GoogleApiKey}","GROK_API_KEY":"${GrokApiKey}","OPENROUTER_API_KEY":"${OpenRouterApiKey}"}'
+
+  MarketSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Portfolio Manager market data key (optional)
+      SecretString: !Sub '{"MASSIVE_API_KEY":"${MassiveApiKey}"}'
+
+  ResearchSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Portfolio Manager web search key
+      SecretString: !Sub '{"TAVILY_API_KEY":"${TavilyApiKey}"}'
+
+  PushSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Portfolio Manager Pushover app token (optional)
+      SecretString: !Sub '{"PUSHOVER_TOKEN":"${PushoverToken}"}'
+
+Outputs:
+  AccountsTableName:
+    Value: !Ref AccountsTable
+    Export:
+      Name: !Sub "${AWS::StackName}-AccountsTableName"
+  AccountsTableArn:
+    Value: !GetAtt AccountsTable.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-AccountsTableArn"
+  TradesTableName:
+    Value: !Ref TradesTable
+    Export:
+      Name: !Sub "${AWS::StackName}-TradesTableName"
+  TradesTableArn:
+    Value: !GetAtt TradesTable.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-TradesTableArn"
+  HistoryTableName:
+    Value: !Ref HistoryTable
+    Export:
+      Name: !Sub "${AWS::StackName}-HistoryTableName"
+  HistoryTableArn:
+    Value: !GetAtt HistoryTable.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-HistoryTableArn"
+  StrategiesTableName:
+    Value: !Ref StrategiesTable
+    Export:
+      Name: !Sub "${AWS::StackName}-StrategiesTableName"
+  StrategiesTableArn:
+    Value: !GetAtt StrategiesTable.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-StrategiesTableArn"
+  RunsTableName:
+    Value: !Ref RunsTable
+    Export:
+      Name: !Sub "${AWS::StackName}-RunsTableName"
+  RunsTableArn:
+    Value: !GetAtt RunsTable.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-RunsTableArn"
+  LogsTableName:
+    Value: !Ref LogsTable
+    Export:
+      Name: !Sub "${AWS::StackName}-LogsTableName"
+  LogsTableArn:
+    Value: !GetAtt LogsTable.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-LogsTableArn"
+  LimitsTableName:
+    Value: !Ref LimitsTable
+    Export:
+      Name: !Sub "${AWS::StackName}-LimitsTableName"
+  LimitsTableArn:
+    Value: !GetAtt LimitsTable.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-LimitsTableArn"
+  MemoryBucketName:
+    Value: !Ref MemoryBucket
+    Export:
+      Name: !Sub "${AWS::StackName}-MemoryBucketName"
+  MemoryBucketArn:
+    Value: !GetAtt MemoryBucket.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-MemoryBucketArn"
+  ClerkSecretArn:
+    Value: !Ref ClerkSecret
+    Export:
+      Name: !Sub "${AWS::StackName}-ClerkSecretArn"
+  ModelSecretArn:
+    Value: !Ref ModelSecret
+    Export:
+      Name: !Sub "${AWS::StackName}-ModelSecretArn"
+  MarketSecretArn:
+    Value: !Ref MarketSecret
+    Export:
+      Name: !Sub "${AWS::StackName}-MarketSecretArn"
+  ResearchSecretArn:
+    Value: !Ref ResearchSecret
+    Export:
+      Name: !Sub "${AWS::StackName}-ResearchSecretArn"
+  PushSecretArn:
+    Value: !Ref PushSecret
+    Export:
+      Name: !Sub "${AWS::StackName}-PushSecretArn"

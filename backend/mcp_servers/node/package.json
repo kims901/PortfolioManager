@@ -1,0 +1,12 @@
+{
+  "name": "portfolio-manager-mcp-node-servers",
+  "private": true,
+  "description": "Pinned Node MCP servers packaged into the agents Lambda image. Never run with npx at runtime. The MCP SDK is overridden to a patched version (tavily-mcp pins an older one with advisories).",
+  "dependencies": {
+    "mcp-memory-libsql": "0.0.17",
+    "tavily-mcp": "0.2.22"
+  },
+  "overrides": {
+    "@modelcontextprotocol/sdk": "1.32.3"
+  }
+}

@@ -1,0 +1,116 @@
+"""Planner behaviour: alternation, locks, limits, market hours and failed research."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+from agents.testing import ScriptedModel, assistant_message
+
+from backend.agents import common
+from backend.agents.planner import PlannerDeps, run_planner
+from backend.shared.config import get_settings
+from backend.shared.limits import Locks
+from backend.shared.models import PlannerEvent
+
+BRIEF = {"summary": "Calm markets.", "findings": [], "sources": [], "as_of": "2026-12-23T00:00:00Z"}
+FOCUS = {"focus": "Tech news", "symbols": ["AAPL"], "reason": "fits"}
+
+
+@pytest.fixture
+def planner_model():
+    model = ScriptedModel([[assistant_message(json.dumps(FOCUS))]] * 5)
+    common.set_model_override(lambda role, _name: model)
+    yield model
+    common.set_model_override(None)
+
+
+class FakeLambdas:
+    def __init__(self, research_ok: bool = True, trader_ok: bool = True):
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.research_ok = research_ok
+        self.trader_ok = trader_ok
+
+    def __call__(self, function: str, payload: dict[str, Any], _timeout: int) -> dict[str, Any]:
+        self.calls.append((function, payload))
+        if function == get_settings().researcher_function:
+            if not self.research_ok:
+                return {"ok": False, "error": "search down"}
+            return {"ok": True, "brief": BRIEF, "tokens": 10}
+        if not self.trader_ok:
+            return {"ok": False, "error": "model error"}
+        return {"ok": True, "appraisal": "Held steady.", "trades": 0, "tokens": 20}
+
+    def functions(self) -> list[str]:
+        return [c[0] for c in self.calls]
+
+
+def _deps(repo, fake, market_open=True) -> PlannerDeps:
+    return PlannerDeps(repo=repo, settings=get_settings(), invoke=fake, market_open=lambda _sim: market_open)
+
+
+def test_runs_alternate_trade_and_rebalance(repo, prices, onboarded, planner_model):
+    fake = FakeLambdas()
+    modes = []
+    for _ in range(3):
+        out = run_planner(PlannerEvent(user_id=onboarded), _deps(repo, fake))
+        assert out["status"] == "succeeded"
+        modes.append(repo.get_run(onboarded, out["run_id"])["mode"])
+    assert modes == ["trade", "rebalance", "trade"]
+    trader_payloads = [p for f, p in fake.calls if f == get_settings().trader_function]
+    assert [p["mode"] for p in trader_payloads] == modes
+    assert all(p["user_id"] == onboarded for _, p in fake.calls)
+
+
+def test_mode_only_switches_after_success(repo, prices, onboarded, planner_model):
+    run_planner(PlannerEvent(user_id=onboarded), _deps(repo, FakeLambdas(trader_ok=False)))
+    assert repo.get_account(onboarded)["next_mode"] == "trade"
+    run_planner(PlannerEvent(user_id=onboarded), _deps(repo, FakeLambdas()))
+    assert repo.get_account(onboarded)["next_mode"] == "rebalance"
+
+
+def test_failed_first_research_means_no_trading(repo, prices, onboarded, planner_model):
+    fake = FakeLambdas(research_ok=False)
+    out = run_planner(PlannerEvent(user_id=onboarded), _deps(repo, fake))
+    assert out["status"] == "research_failed"
+    assert fake.functions() == [get_settings().researcher_function]  # the trader was never invoked
+    run = repo.get_run(onboarded, out["run_id"])
+    assert run["status"] == "research_failed" and "search down" in run["error"]
+    assert repo.list_trades(onboarded) == []
+    assert repo.get_account(onboarded)["next_mode"] == "trade"
+    assert Locks(repo).holder(onboarded, "run") is None  # the lock is released
+
+
+def test_market_closed_exits_before_any_llm_call(repo, prices, onboarded):
+    model = ScriptedModel([])
+    common.set_model_override(lambda role, _name: model)
+    try:
+        fake = FakeLambdas()
+        out = run_planner(PlannerEvent(user_id=onboarded), _deps(repo, fake, market_open=False))
+    finally:
+        common.set_model_override(None)
+    assert out["status"] == "skipped_market_closed"
+    assert model.calls == () and fake.calls == []
+
+
+def test_overlapping_runs_are_skipped(repo, prices, onboarded, planner_model):
+    Locks(repo).acquire(onboarded, "run", "r-other", 600)
+    fake = FakeLambdas()
+    out = run_planner(PlannerEvent(user_id=onboarded), _deps(repo, fake))
+    assert out["status"] == "skipped_locked" and fake.calls == []
+
+
+def test_daily_cap_on_agent_runs(repo, prices, onboarded, planner_model):
+    cap = get_settings().daily_run_cap
+    statuses = [
+        run_planner(PlannerEvent(user_id=onboarded), _deps(repo, FakeLambdas()))["status"] for _ in range(cap + 1)
+    ]
+    assert statuses[:cap] == ["succeeded"] * cap
+    assert statuses[cap] == "skipped_limit"
+
+
+def test_not_onboarded_user_is_skipped(repo, prices, planner_model):
+    repo.ensure_account("user_new")
+    out = run_planner(PlannerEvent(user_id="user_new"), _deps(repo, FakeLambdas()))
+    assert out["status"] == "skipped_not_ready"

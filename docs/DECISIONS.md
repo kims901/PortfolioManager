@@ -1,0 +1,80 @@
+# Decisions
+
+## What changed from the reference app, and why
+
+| Reference | Now | Why |
+|---|---|---|
+| Four fixed traders (Warren, George, Ray, Cathie), no login | Clerk sign-in; each user has exactly one trader and one account | Multi-user app. The verified Clerk user ID is the key for every record |
+| Trader names as keys, and a `name` argument on every tool | User ID from the token (API) or the Lambda event (agents). No tool takes a name | The LLM can never choose whose account it touches |
+| 2x2 grid, returns ranking, leader highlight | One full-width dashboard | Only one trader per user |
+| `trading_floor.py` endless loop | EventBridge Scheduler, one schedule per user, created by the API | Lambda has no long-running loop; users control their own schedule |
+| `do_trade` flag in memory | `next_mode` in DynamoDB, switched only after a successful run | Lambda memory does not persist between invocations |
+| SQLite `accounts.db` | DynamoDB tables | Serverless, multi-user, transactions |
+| Local `memory/{name}.db` files | `memory/{user_id}/memory.db` in a private, encrypted, versioned S3 bucket | Lambda storage is temporary; per-user isolation |
+| `npx`/`uvx` at runtime | Pinned packages in the Lambda image (`package-lock.json`, commit-pinned Massive server) | Reproducible, no runtime downloads |
+| `mcp-server-fetch` | Own Fetch server (`backend/mcp_servers/fetch_server.py`) | The reference server does not block internal or metadata addresses. Ours checks at connect time, after redirects, and caps size |
+| Investor names in `reset.py` | Styles Patience, Bold, Systematic, Crypto with the same strategies, names removed | Spec |
+| Strategy changes had no record | Every version saved with date, run ID, reason and portfolio value at the time; `change_strategy` requires a reason | Lets the trader and the user see what changed and why |
+| The trader saw only its account JSON | Code-calculated facts before each run: realized and unrealized profit per position, win rate, total return, return since the last strategy change, past rationales | Gives the trader facts to learn from instead of asking an LLM to do arithmetic |
+| The trader called the researcher freely | Initial research is chosen by the Planner and done before the Trader starts; the Trader may ask at most 2 follow-ups, one at a time | Bounded cost and time; fits Lambda's 15 minutes |
+| Dark dashboard with yellow accents (reference `styles.css`) | A light, professional look by default with a matching dark theme: blue accent, KPI tiles, allocation, a holdings table, and original SVG illustrations on the landing and sign-in pages | Requested by the owner after reviewing screenshots. The dark theme is still one click away |
+| One model per trader, used by the trader and its researcher | Separate trader and researcher model settings (`trader_model`, `researcher_model`); an older account with only `model` uses it for both | Requested by the owner, so a cheaper model can do research while a stronger one makes the trading decisions, or the reverse |
+| No Planner | A Planner Lambda: code for hours, locks, limits, mode, ordering and status; one LLM call for the research focus | Use plain code wherever an LLM is not needed |
+
+## Problems in the reference that were fixed (each has a test in `backend/tests/test_reference_fixes.py`)
+
+1. **Text from `-> float` tools.** `buy_shares`/`sell_shares` were declared `-> float` but returned
+   text; with the current MCP SDK the trade was saved and then reported as an error, which could
+   cause duplicate trades. They now return a structured `TradeResult`, and repeated identical
+   trades in a run are recognised by an idempotency key.
+2. **Negative quantities.** Every trade tool now requires a positive whole number (schema
+   `minimum: 1` and a check in code).
+3. **Silent switch to simulated prices.** If Massive is configured and has no price, the symbol
+   has no price and is not traded. Real and simulated prices are never mixed.
+4. **Market status failure meant open.** Market hours now come from the NYSE exchange calendar
+   (`exchange_calendars`, with holidays and early closes). Any failure means closed.
+5. **Reads wrote history.** Reading an account no longer writes. Portfolio value is saved after
+   each trade and once at the end of each run.
+6. **Lost updates.** Trades no longer load and save the whole account. A DynamoDB transaction
+   updates the account guarded by a version number, stores the trade, claims an idempotency key
+   and counts the trade against a per-run limit; conflicts are retried.
+7. **Average cost counted sold shares.** Each position stores the cost of the shares currently
+   held; selling removes cost at the average, and realized profit is stored on the sell.
+8. **Trace ID parsing.** The activity log takes the user and run from trace metadata.
+9. **Types.** Tickers are normalized, money is `Decimal`, and timestamps are UTC.
+
+## Model IDs (checked December 2026)
+
+| Spec ID | Status | Notes |
+|---|---|---|
+| `gpt-5.4-mini` | Available | Default and Planner model |
+| `gpt-5.5` | Available | Alias of `gpt-5.5-2026-04-23` |
+| `deepseek-v4-flash` | **Legacy name, still accepted** | DeepSeek's docs say requests are served by DeepSeek-V4.1-Flash and recommend the new ID `deepseek-flash` |
+| `gemini-3.5-flash` | **Deprecated** | Google's model page says it is routed automatically to `gemini-3.6-flash` |
+| `grok-4.3` | Released (June 2026) | Confirmed through AWS Bedrock's model card and other listings; xAI's own docs were not checked directly |
+
+The IDs are kept exactly as specified (in `backend/shared/config.py`, `SELECTABLE_MODELS`), since
+all of them still work. Switch the two outdated ones there if you prefer the current names.
+
+## Other choices
+
+- **Two container images** (`api` for api and cleanup; `agents` for planner, researcher and
+  trader, which need Node and the MCP servers). Each Lambda picks its handler with
+  `ImageConfig.Command`. Images are deployed by digest.
+- **Massive's MCP server runs in its own virtual environment** with `mcp==1.30.0`, because it is
+  written for MCP SDK 1.x (the reference ran it with `mcp<2`), while the app uses MCP SDK 2.x.
+- **Python MCP servers run as stdio subprocesses** of the agent Lambdas, as in the reference. They
+  receive only the environment they need (table names, AWS credentials, the user and run IDs,
+  and the one key they use).
+- **The memory file** is locked per user (DynamoDB), downloaded to a unique `/tmp` folder,
+  checkpointed with SQLite after the server exits so the write-ahead log is folded in, uploaded
+  with `If-Match` (or `If-None-Match: *` for a new file), and the folder is always deleted.
+- **Allowed origins for tokens** (`azp`) are the CloudFront URL and any custom domain; the first
+  deploy updates the backend once more after the frontend exists.
+- **The Planner's focus call falls back to a code-chosen focus** if it fails, because the focus is
+  only a hint for research; a failed **research** step, by contrast, stops the run.
+- **API JSON uses numbers for display**; all stored amounts and all calculations use `Decimal`.
+- **Cleanup** deletes a user's data only when Clerk answers 404 with `resource_not_found`. Any
+  error, timeout or other answer leaves the data alone.
+- **Local development** uses an in-memory moto server for DynamoDB, S3 and Scheduler, so local
+  runs never touch AWS.

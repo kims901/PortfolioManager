@@ -1,0 +1,962 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Portfolio Manager backend: the api, planner, researcher, trader and cleanup
+  Lambdas (container images), the HTTP API with a Clerk JWT authorizer, the
+  per-user schedule group, alarms and an optional budget.
+
+Parameters:
+  DataStackName:
+    Type: String
+    Default: portfolio-manager-data
+  ApiImageUri:
+    Type: String
+    Description: api image as repository@sha256 digest (never a "latest" tag).
+    AllowedPattern: "^.+@sha256:[a-f0-9]{64}$"
+  AgentsImageUri:
+    Type: String
+    Description: agents image as repository@sha256 digest.
+    AllowedPattern: "^.+@sha256:[a-f0-9]{64}$"
+  LambdaArchitecture:
+    Type: String
+    Default: x86_64
+    AllowedValues: [x86_64, arm64]
+    Description: CPU architecture of the Lambda images. The deploy workflow builds images for this value.
+  ClerkIssuer:
+    Type: String
+    AllowedPattern: "^https://[^/]+$"
+    Description: Derived from the Clerk publishable key by the deploy workflow.
+  ClerkAudience:
+    Type: String
+    Default: portfolio-manager-api
+  ClerkAuthorizedParties:
+    Type: String
+    Default: ""
+    Description: Comma-separated site origins allowed in the token's azp claim.
+  RunEveryNMinutes:
+    Type: Number
+    Default: 60
+    MinValue: 15
+  RunEvenWhenMarketIsClosed:
+    Type: String
+    Default: "False"
+    AllowedValues: ["True", "False", "true", "false"]
+  UseManyModels:
+    Type: String
+    Default: "False"
+    AllowedValues: ["True", "False", "true", "false"]
+  DailyRunCap:
+    Type: Number
+    Default: 24
+    MinValue: 1
+  AgentReservedConcurrency:
+    Type: Number
+    Default: 0
+    MinValue: 0
+    Description: 0 turns reserved concurrency off (new accounts often have too little to reserve).
+  LogRetentionDays:
+    Type: Number
+    Default: 30
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365]
+  AlarmEmail:
+    Type: String
+    Default: ""
+    Description: Optional email address for alarm and budget notifications.
+  MonthlyBudgetUsd:
+    Type: Number
+    Default: 0
+    MinValue: 0
+    Description: Optional AWS Budgets alert amount in USD. 0 turns it off. Needs AlarmEmail.
+  ApiThrottleRate:
+    Type: Number
+    Default: 25
+  ApiThrottleBurst:
+    Type: Number
+    Default: 50
+
+Conditions:
+  UseReservedConcurrency: !Not [!Equals [!Ref AgentReservedConcurrency, 0]]
+  HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, ""]]
+  HasBudget: !And [!Not [!Equals [!Ref MonthlyBudgetUsd, 0]], !Condition HasAlarmEmail]
+
+Resources:
+  ApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Path: /portfolio-manager/
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: least-privilege
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "${ApiLogGroup.Arn}:*"
+              - Effect: Allow
+                Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+                - dynamodb:BatchWriteItem
+                - dynamodb:ConditionCheckItem
+                Resource:
+                  - Fn::ImportValue: !Sub "${DataStackName}-AccountsTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-TradesTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-HistoryTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-StrategiesTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-RunsTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-LogsTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-LimitsTableArn"
+              - Effect: Allow
+                Action:
+                  - s3:ListBucketVersions
+                  - s3:ListBucket
+                Resource:
+                  - Fn::ImportValue: !Sub "${DataStackName}-MemoryBucketArn"
+              - Effect: Allow
+                Action:
+                  - s3:DeleteObject
+                  - s3:DeleteObjectVersion
+                Resource:
+                  - !Sub
+                    - "${Arn}/memory/*"
+                    - Arn:
+                        Fn::ImportValue: !Sub "${DataStackName}-MemoryBucketArn"
+              - Effect: Allow
+                Action:
+                  - scheduler:CreateSchedule
+                  - scheduler:UpdateSchedule
+                  - scheduler:DeleteSchedule
+                  - scheduler:GetSchedule
+                Resource: !Sub "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${UserScheduleGroup}/*"
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt SchedulerRole.Arn
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource:
+                  - !GetAtt PlannerFunction.Arn
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - Fn::ImportValue: !Sub "${DataStackName}-ClerkSecretArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-MarketSecretArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-PushSecretArn"
+
+  PlannerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Path: /portfolio-manager/
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: least-privilege
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "${PlannerLogGroup.Arn}:*"
+              - Effect: Allow
+                Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+                - dynamodb:BatchWriteItem
+                - dynamodb:ConditionCheckItem
+                Resource:
+                  - Fn::ImportValue: !Sub "${DataStackName}-AccountsTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-TradesTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-HistoryTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-StrategiesTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-RunsTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-LogsTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-LimitsTableArn"
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource:
+                  - !GetAtt ResearcherFunction.Arn
+                  - !GetAtt TraderFunction.Arn
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - Fn::ImportValue: !Sub "${DataStackName}-ModelSecretArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-MarketSecretArn"
+
+  ResearcherRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Path: /portfolio-manager/
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: least-privilege
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "${ResearcherLogGroup.Arn}:*"
+              - Effect: Allow
+                Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+                Resource:
+                  - Fn::ImportValue: !Sub "${DataStackName}-LimitsTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-LogsTableArn"
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource:
+                  - !Sub
+                    - "${Arn}/memory/*"
+                    - Arn:
+                        Fn::ImportValue: !Sub "${DataStackName}-MemoryBucketArn"
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - Fn::ImportValue: !Sub "${DataStackName}-ModelSecretArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-ResearchSecretArn"
+
+  TraderRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Path: /portfolio-manager/
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: least-privilege
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "${TraderLogGroup.Arn}:*"
+              - Effect: Allow
+                Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+                - dynamodb:BatchWriteItem
+                - dynamodb:ConditionCheckItem
+                Resource:
+                  - Fn::ImportValue: !Sub "${DataStackName}-AccountsTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-TradesTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-HistoryTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-StrategiesTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-LogsTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-LimitsTableArn"
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource:
+                  - !GetAtt ResearcherFunction.Arn
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - Fn::ImportValue: !Sub "${DataStackName}-ModelSecretArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-MarketSecretArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-PushSecretArn"
+
+  CleanupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Path: /portfolio-manager/
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: least-privilege
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "${CleanupLogGroup.Arn}:*"
+              - Effect: Allow
+                Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+                - dynamodb:BatchWriteItem
+                - dynamodb:ConditionCheckItem
+                - dynamodb:Scan
+                Resource:
+                  - Fn::ImportValue: !Sub "${DataStackName}-AccountsTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-TradesTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-HistoryTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-StrategiesTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-RunsTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-LogsTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-LimitsTableArn"
+              - Effect: Allow
+                Action:
+                  - s3:ListBucketVersions
+                  - s3:ListBucket
+                Resource:
+                  - Fn::ImportValue: !Sub "${DataStackName}-MemoryBucketArn"
+              - Effect: Allow
+                Action:
+                  - s3:DeleteObject
+                  - s3:DeleteObjectVersion
+                Resource:
+                  - !Sub
+                    - "${Arn}/memory/*"
+                    - Arn:
+                        Fn::ImportValue: !Sub "${DataStackName}-MemoryBucketArn"
+              - Effect: Allow
+                Action:
+                  - scheduler:DeleteSchedule
+                  - scheduler:GetSchedule
+                Resource: !Sub "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${UserScheduleGroup}/*"
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - Fn::ImportValue: !Sub "${DataStackName}-ClerkSecretArn"
+
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-api"
+      RetentionInDays: !Ref LogRetentionDays
+
+  ApiFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-api"
+      PackageType: Image
+      Code:
+        ImageUri: !Ref ApiImageUri
+      ImageConfig:
+        Command: ["backend.api.handler.handler"]
+      Architectures: [!Ref LambdaArchitecture]
+      MemorySize: 1024
+      Timeout: 29
+      EphemeralStorage:
+        Size: 512
+      Role: !GetAtt ApiRole.Arn
+      LoggingConfig:
+        LogGroup: !Ref ApiLogGroup
+        LogFormat: Text
+      Environment:
+        Variables:
+          AWS_ACCOUNT_REGION: !Ref AWS::Region
+          ACCOUNTS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-AccountsTableName"}
+          TRADES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-TradesTableName"}
+          HISTORY_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-HistoryTableName"}
+          STRATEGIES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-StrategiesTableName"}
+          RUNS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-RunsTableName"}
+          LOGS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-LogsTableName"}
+          LIMITS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-LimitsTableName"}
+          MEMORY_BUCKET: !ImportValue {"Fn::Sub": "${DataStackName}-MemoryBucketName"}
+          RUN_EVERY_N_MINUTES: !Ref RunEveryNMinutes
+          RUN_EVEN_WHEN_MARKET_IS_CLOSED: !Ref RunEvenWhenMarketIsClosed
+          USE_MANY_MODELS: !Ref UseManyModels
+          DAILY_RUN_CAP: !Ref DailyRunCap
+          SCHEDULE_GROUP: !Ref UserScheduleGroup
+          RESEARCHER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-researcher"
+          TRADER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-trader"
+          PLANNER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-planner"
+          SECRET_ARNS: {"Fn::Join": [",", [{"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-ClerkSecretArn"}}, {"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-MarketSecretArn"}}, {"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-PushSecretArn"}}]]}
+          CLERK_ISSUER: !Ref ClerkIssuer
+          CLERK_AUDIENCE: !Ref ClerkAudience
+          CLERK_AUTHORIZED_PARTIES: !Ref ClerkAuthorizedParties
+          SCHEDULER_ROLE_ARN: !GetAtt SchedulerRole.Arn
+          SCHEDULE_DLQ_ARN: !GetAtt ScheduleDeadLetterQueue.Arn
+
+  PlannerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-planner"
+      RetentionInDays: !Ref LogRetentionDays
+
+  PlannerFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-planner"
+      PackageType: Image
+      Code:
+        ImageUri: !Ref AgentsImageUri
+      ImageConfig:
+        Command: ["backend.agents.planner.handler"]
+      Architectures: [!Ref LambdaArchitecture]
+      MemorySize: 1024
+      Timeout: 900
+      EphemeralStorage:
+        Size: 512
+      Role: !GetAtt PlannerRole.Arn
+      ReservedConcurrentExecutions: !If [UseReservedConcurrency, !Ref AgentReservedConcurrency, !Ref AWS::NoValue]
+      LoggingConfig:
+        LogGroup: !Ref PlannerLogGroup
+        LogFormat: Text
+      Environment:
+        Variables:
+          AWS_ACCOUNT_REGION: !Ref AWS::Region
+          ACCOUNTS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-AccountsTableName"}
+          TRADES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-TradesTableName"}
+          HISTORY_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-HistoryTableName"}
+          STRATEGIES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-StrategiesTableName"}
+          RUNS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-RunsTableName"}
+          LOGS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-LogsTableName"}
+          LIMITS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-LimitsTableName"}
+          MEMORY_BUCKET: !ImportValue {"Fn::Sub": "${DataStackName}-MemoryBucketName"}
+          RUN_EVERY_N_MINUTES: !Ref RunEveryNMinutes
+          RUN_EVEN_WHEN_MARKET_IS_CLOSED: !Ref RunEvenWhenMarketIsClosed
+          USE_MANY_MODELS: !Ref UseManyModels
+          DAILY_RUN_CAP: !Ref DailyRunCap
+          SCHEDULE_GROUP: !Ref UserScheduleGroup
+          RESEARCHER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-researcher"
+          TRADER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-trader"
+          PLANNER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-planner"
+          SECRET_ARNS: {"Fn::Join": [",", [{"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-ModelSecretArn"}}, {"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-MarketSecretArn"}}]]}
+
+
+  ResearcherLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-researcher"
+      RetentionInDays: !Ref LogRetentionDays
+
+  ResearcherFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-researcher"
+      PackageType: Image
+      Code:
+        ImageUri: !Ref AgentsImageUri
+      ImageConfig:
+        Command: ["backend.agents.researcher.handler"]
+      Architectures: [!Ref LambdaArchitecture]
+      MemorySize: 2048
+      Timeout: 240
+      EphemeralStorage:
+        Size: 1024
+      Role: !GetAtt ResearcherRole.Arn
+      ReservedConcurrentExecutions: !If [UseReservedConcurrency, !Ref AgentReservedConcurrency, !Ref AWS::NoValue]
+      LoggingConfig:
+        LogGroup: !Ref ResearcherLogGroup
+        LogFormat: Text
+      Environment:
+        Variables:
+          AWS_ACCOUNT_REGION: !Ref AWS::Region
+          ACCOUNTS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-AccountsTableName"}
+          TRADES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-TradesTableName"}
+          HISTORY_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-HistoryTableName"}
+          STRATEGIES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-StrategiesTableName"}
+          RUNS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-RunsTableName"}
+          LOGS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-LogsTableName"}
+          LIMITS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-LimitsTableName"}
+          MEMORY_BUCKET: !ImportValue {"Fn::Sub": "${DataStackName}-MemoryBucketName"}
+          RUN_EVERY_N_MINUTES: !Ref RunEveryNMinutes
+          RUN_EVEN_WHEN_MARKET_IS_CLOSED: !Ref RunEvenWhenMarketIsClosed
+          USE_MANY_MODELS: !Ref UseManyModels
+          DAILY_RUN_CAP: !Ref DailyRunCap
+          SCHEDULE_GROUP: !Ref UserScheduleGroup
+          RESEARCHER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-researcher"
+          TRADER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-trader"
+          PLANNER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-planner"
+          SECRET_ARNS: {"Fn::Join": [",", [{"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-ModelSecretArn"}}, {"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-ResearchSecretArn"}}]]}
+
+
+  TraderLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-trader"
+      RetentionInDays: !Ref LogRetentionDays
+
+  TraderFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-trader"
+      PackageType: Image
+      Code:
+        ImageUri: !Ref AgentsImageUri
+      ImageConfig:
+        Command: ["backend.agents.trader.handler"]
+      Architectures: [!Ref LambdaArchitecture]
+      MemorySize: 2048
+      Timeout: 560
+      EphemeralStorage:
+        Size: 1024
+      Role: !GetAtt TraderRole.Arn
+      ReservedConcurrentExecutions: !If [UseReservedConcurrency, !Ref AgentReservedConcurrency, !Ref AWS::NoValue]
+      LoggingConfig:
+        LogGroup: !Ref TraderLogGroup
+        LogFormat: Text
+      Environment:
+        Variables:
+          AWS_ACCOUNT_REGION: !Ref AWS::Region
+          ACCOUNTS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-AccountsTableName"}
+          TRADES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-TradesTableName"}
+          HISTORY_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-HistoryTableName"}
+          STRATEGIES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-StrategiesTableName"}
+          RUNS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-RunsTableName"}
+          LOGS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-LogsTableName"}
+          LIMITS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-LimitsTableName"}
+          MEMORY_BUCKET: !ImportValue {"Fn::Sub": "${DataStackName}-MemoryBucketName"}
+          RUN_EVERY_N_MINUTES: !Ref RunEveryNMinutes
+          RUN_EVEN_WHEN_MARKET_IS_CLOSED: !Ref RunEvenWhenMarketIsClosed
+          USE_MANY_MODELS: !Ref UseManyModels
+          DAILY_RUN_CAP: !Ref DailyRunCap
+          SCHEDULE_GROUP: !Ref UserScheduleGroup
+          RESEARCHER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-researcher"
+          TRADER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-trader"
+          PLANNER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-planner"
+          SECRET_ARNS: {"Fn::Join": [",", [{"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-ModelSecretArn"}}, {"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-MarketSecretArn"}}, {"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-PushSecretArn"}}]]}
+
+
+  CleanupLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-cleanup"
+      RetentionInDays: !Ref LogRetentionDays
+
+  CleanupFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-cleanup"
+      PackageType: Image
+      Code:
+        ImageUri: !Ref ApiImageUri
+      ImageConfig:
+        Command: ["backend.cleanup.handler.handler"]
+      Architectures: [!Ref LambdaArchitecture]
+      MemorySize: 512
+      Timeout: 300
+      EphemeralStorage:
+        Size: 512
+      Role: !GetAtt CleanupRole.Arn
+      LoggingConfig:
+        LogGroup: !Ref CleanupLogGroup
+        LogFormat: Text
+      Environment:
+        Variables:
+          AWS_ACCOUNT_REGION: !Ref AWS::Region
+          ACCOUNTS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-AccountsTableName"}
+          TRADES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-TradesTableName"}
+          HISTORY_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-HistoryTableName"}
+          STRATEGIES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-StrategiesTableName"}
+          RUNS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-RunsTableName"}
+          LOGS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-LogsTableName"}
+          LIMITS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-LimitsTableName"}
+          MEMORY_BUCKET: !ImportValue {"Fn::Sub": "${DataStackName}-MemoryBucketName"}
+          RUN_EVERY_N_MINUTES: !Ref RunEveryNMinutes
+          RUN_EVEN_WHEN_MARKET_IS_CLOSED: !Ref RunEvenWhenMarketIsClosed
+          USE_MANY_MODELS: !Ref UseManyModels
+          DAILY_RUN_CAP: !Ref DailyRunCap
+          SCHEDULE_GROUP: !Ref UserScheduleGroup
+          RESEARCHER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-researcher"
+          TRADER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-trader"
+          PLANNER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-planner"
+          SECRET_ARNS: {"Fn::Join": [",", [{"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-ClerkSecretArn"}}]]}
+
+
+  # ------------------------------------------------------------------ schedules
+
+  UserScheduleGroup:
+    Type: AWS::Scheduler::ScheduleGroup
+
+  ScheduleDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Path: /portfolio-manager/
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: invoke-planner
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-planner"
+                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-cleanup"
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt ScheduleDeadLetterQueue.Arn
+
+  PlannerInvokeConfig:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref PlannerFunction
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 0
+      DestinationConfig:
+        OnFailure:
+          Destination: !GetAtt ScheduleDeadLetterQueue.Arn
+
+  PlannerDlqPolicy:
+    Type: AWS::IAM::RolePolicy
+    Properties:
+      RoleName: !Ref PlannerRole
+      PolicyName: async-failure-destination
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: sqs:SendMessage
+            Resource: !GetAtt ScheduleDeadLetterQueue.Arn
+
+  CleanupSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Description: Daily removal of data for users deleted in Clerk
+      ScheduleExpression: cron(15 7 * * ? *)
+      ScheduleExpressionTimezone: UTC
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        Arn: !GetAtt CleanupFunction.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        Input: "{}"
+        RetryPolicy:
+          MaximumRetryAttempts: 0
+        DeadLetterConfig:
+          Arn: !GetAtt ScheduleDeadLetterQueue.Arn
+
+  # ------------------------------------------------------------------ HTTP API
+
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub "${AWS::StackName}-api"
+      ProtocolType: HTTP
+      DisableExecuteApiEndpoint: false
+
+  ApiIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt ApiFunction.Arn
+      PayloadFormatVersion: "2.0"
+      TimeoutInMillis: 29000
+
+  ClerkAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref HttpApi
+      Name: clerk
+      AuthorizerType: JWT
+      IdentitySource:
+        - $request.header.Authorization
+      JwtConfiguration:
+        Issuer: !Ref ClerkIssuer
+        Audience:
+          - !Ref ClerkAudience
+
+  HealthRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: GET /api/health
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${ApiIntegration}"
+
+  ProxyRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: ANY /api/{proxy+}
+      AuthorizationType: JWT
+      AuthorizerId: !Ref ClerkAuthorizer
+      Target: !Sub "integrations/${ApiIntegration}"
+
+  RunNowRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: POST /api/runs
+      AuthorizationType: JWT
+      AuthorizerId: !Ref ClerkAuthorizer
+      Target: !Sub "integrations/${ApiIntegration}"
+
+  PutScheduleRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: PUT /api/schedule
+      AuthorizationType: JWT
+      AuthorizerId: !Ref ClerkAuthorizer
+      Target: !Sub "integrations/${ApiIntegration}"
+
+  DeleteScheduleRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: DELETE /api/schedule
+      AuthorizationType: JWT
+      AuthorizerId: !Ref ClerkAuthorizer
+      Target: !Sub "integrations/${ApiIntegration}"
+
+  ApiAccessLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: !Ref LogRetentionDays
+
+  ApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn: [HealthRoute, ProxyRoute, RunNowRoute, PutScheduleRoute, DeleteScheduleRoute]
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingRateLimit: !Ref ApiThrottleRate
+        ThrottlingBurstLimit: !Ref ApiThrottleBurst
+      RouteSettings:
+        POST /api/runs:
+          ThrottlingRateLimit: 1
+          ThrottlingBurstLimit: 3
+        PUT /api/schedule:
+          ThrottlingRateLimit: 2
+          ThrottlingBurstLimit: 5
+        DELETE /api/schedule:
+          ThrottlingRateLimit: 2
+          ThrottlingBurstLimit: 5
+      AccessLogSettings:
+        DestinationArn: !GetAtt ApiAccessLogs.Arn
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","route":"$context.routeKey","status":"$context.status","latency":"$context.responseLatency","authError":"$context.authorizer.error"}'
+
+  ApiInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*"
+
+  # ------------------------------------------------------------------ alarms and budget
+
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      KmsMasterKeyId: alias/aws/sns
+
+  AlarmEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlarmEmail
+    Properties:
+      TopicArn: !Ref AlarmTopic
+      Protocol: email
+      Endpoint: !Ref AlarmEmail
+
+  FailedRunsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A trading run failed (including failed research).
+      Namespace: PortfolioManager
+      MetricName: FailedRuns
+      Dimensions:
+        - Name: Service
+          Value: planner
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  ScheduleDeliveryAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A schedule or async planner invocation could not be delivered.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt ScheduleDeadLetterQueue.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  ApiErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Api Lambda errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  PlannerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Planner Lambda errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref PlannerFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  ResearcherErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Researcher Lambda errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ResearcherFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  TraderErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Trader Lambda errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref TraderFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  CleanupErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Cleanup Lambda errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref CleanupFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  MonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Condition: HasBudget
+    Properties:
+      Budget:
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref MonthlyBudgetUsd
+          Unit: USD
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref AlarmEmail
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref AlarmEmail
+
+Outputs:
+  ApiEndpoint:
+    Value: !GetAtt HttpApi.ApiEndpoint
+  ApiDomain:
+    Description: Origin domain for CloudFront.
+    Value: !Sub "${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  PlannerFunctionArn:
+    Value: !GetAtt PlannerFunction.Arn
+  ScheduleGroupName:
+    Value: !Ref UserScheduleGroup
+  LambdaArchitecture:
+    Value: !Ref LambdaArchitecture
