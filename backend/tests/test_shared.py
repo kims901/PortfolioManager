@@ -1,0 +1,329 @@
+"""Strategy history, performance facts, locks, rate limits, schedule validation, memory, cleanup, fetch."""
+
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+import tempfile
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from unittest import mock
+
+import boto3
+import httpx
+import pytest
+
+from backend.mcp_servers import fetch_server
+from backend.mcp_servers.accounts_service import AccountsService
+from backend.mcp_servers.push_server import send_push
+from backend.shared.clerk import ClerkClient, UserStatus
+from backend.shared.config import get_settings
+from backend.shared.limits import LimitExceeded, Locks, RateLimiter
+from backend.shared.memory_store import MemoryBusy, MemoryConflict, MemoryStore, memory_key
+from backend.shared.portfolio import facts_text, performance_facts
+from backend.shared.schedules import ScheduleConfig, ScheduleError, min_cron_gap_minutes, validate_cron
+
+# ---------------------------------------------------------------- strategy and performance
+
+
+def test_strategy_history_keeps_every_version_with_reason(repo, prices, onboarded):
+    svc = AccountsService(repo, prices, onboarded, "r-7")
+    assert svc.change_strategy("New plan", "").ok is False  # reason is required
+    assert svc.change_strategy("", "why").ok is False
+    assert svc.change_strategy("x" * 5000, "why").ok is False
+    result = svc.change_strategy("Be more diversified.", "Two big losers in tech.")
+    assert result.ok and result.version == 2
+    history = repo.strategy_history(onboarded)
+    assert [int(h["version"]) for h in history] == [1, 2]
+    assert history[1]["reason"] == "Two big losers in tech." and history[1]["run_id"] == "r-7"
+    assert history[1]["created_at"].endswith("Z") and history[0]["source"] == "user"
+    assert repo.get_account(onboarded)["strategy"] == "Be more diversified."
+
+
+def test_performance_facts_are_calculated_in_code(repo, prices, onboarded):
+    svc = AccountsService(repo, prices, onboarded, "r-1")
+    svc.trade("buy", "AAPL", 10, "buy apple")
+    svc.trade("buy", "MSFT", 5, "buy msft")
+    prices.prices["AAPL"] = Decimal("110")
+    svc.trade("sell", "AAPL", 4, "take some profit")  # win
+    prices.prices["MSFT"] = Decimal("150")
+    svc.trade("sell", "MSFT", 5, "cut the loss")  # loss
+    svc.change_strategy("Smaller tech bets", "MSFT lost money")
+
+    facts = performance_facts(repo, onboarded, prices)
+    assert facts.closed_trades == 2 and facts.win_rate_pct == "50.0"
+    aapl = next(p for p in facts.positions if p.symbol == "AAPL")
+    assert aapl.quantity == 6 and aapl.avg_cost == "100.20"
+    assert Decimal(aapl.unrealized_pnl) == Decimal("110") * 6 - Decimal("601.20")
+    realized_aapl = Decimal(facts.realized_by_symbol["AAPL"])
+    assert realized_aapl == Decimal("439.12") - Decimal("400.80")  # 4 x 109.78 minus 4 x 100.20
+    assert Decimal(facts.realized_by_symbol["MSFT"]) < 0
+    value = Decimal(facts.portfolio_value)
+    assert facts.total_return_pct == str(((value - 10000) / 10000 * 100).quantize(Decimal("0.01")))
+    assert facts.return_since_strategy_change_pct == "0.00"  # value unchanged since the change
+    text = facts_text(facts)
+    assert "Win rate on closed trades: 50.0%" in text and "cut the loss" in text
+
+
+# ---------------------------------------------------------------- locks and limits
+
+
+def test_lock_blocks_others_and_expires(repo):
+    locks = Locks(repo)
+    assert locks.acquire("user_a", "run", "r-1", 60)
+    assert not locks.acquire("user_a", "run", "r-2", 60)
+    assert not locks.acquire("user_a", "run", "r-1", 60)  # the same run cannot start twice
+    assert locks.acquire("user_b", "run", "r-3", 60)  # other users are unaffected
+    locks.release("user_a", "run", "r-2")  # not the owner: no effect
+    assert locks.holder("user_a", "run") == "r-1"
+    locks.release("user_a", "run", "r-1")
+    assert locks.acquire("user_a", "run", "r-2", -1)  # already expired
+    assert locks.acquire("user_a", "run", "r-4", 60)
+
+
+def test_rate_limits_are_per_user(repo):
+    limiter = RateLimiter(repo)
+    for _ in range(6):
+        limiter.check("user_a", "run_now")
+    with pytest.raises(LimitExceeded) as e:
+        limiter.check("user_a", "run_now")
+    assert e.value.retry_after > 0
+    limiter.check("user_b", "run_now")
+    for _ in range(3):
+        limiter.daily_runs("user_a", 3)
+    with pytest.raises(LimitExceeded):
+        limiter.daily_runs("user_a", 3)
+    assert limiter.runs_today("user_a") == 3 and limiter.runs_today("user_b") == 0
+
+
+# ---------------------------------------------------------------- schedules
+
+
+def test_schedule_validation():
+    assert min_cron_gap_minutes("0/15 * ? * * *") == 15
+    assert min_cron_gap_minutes("0 10-15 ? * MON-FRI *") == 60
+    assert min_cron_gap_minutes("50,5 9-10 ? * * *") == 15  # 9:50 then 10:05
+    assert min_cron_gap_minutes("45 9 ? * MON-FRI *") == 24 * 60
+    with pytest.raises(ScheduleError):
+        validate_cron("0/10 * ? * * *")
+    with pytest.raises(ScheduleError):
+        validate_cron("55 9,10 ? * * *;rm")
+    with pytest.raises(ScheduleError):
+        validate_cron("0 9 * *")
+    assert ScheduleConfig(enabled=True, kind="interval", minutes=15).expression() == "rate(15 minutes)"
+    with pytest.raises(ValueError):
+        ScheduleConfig(enabled=True, kind="interval", minutes=14)
+    cfg = ScheduleConfig(enabled=True, kind="cron", cron="0 10 ? * MON-FRI *", timezone="America/New_York")
+    assert cfg.next_run(datetime(2026, 12, 25, 20, 0, tzinfo=UTC)) == "2026-12-28T15:00:00.000000Z"
+    assert ScheduleConfig(enabled=False).next_run() is None
+
+
+# ---------------------------------------------------------------- memory
+
+
+def _write_note(path: Path, text: str) -> None:
+    conn = sqlite3.connect(path)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("CREATE TABLE IF NOT EXISTS notes (t TEXT)")
+    conn.execute("INSERT INTO notes VALUES (?)", (text,))
+    conn.commit()
+    conn.close()
+
+
+def _notes(path: Path) -> list[str]:
+    conn = sqlite3.connect(path)
+    try:
+        return [r[0] for r in conn.execute("SELECT t FROM notes")]
+    finally:
+        conn.close()
+
+
+def test_memory_load_save_and_cleanup(repo):
+    store = MemoryStore(repo)
+    with store.session("user_a", "o1") as h:
+        assert h.etag is None and not h.path.exists()
+        _write_note(h.path, "AAPL looks cheap")
+        folder = h.path.parent
+    assert not folder.exists()  # local copy always deleted
+    with store.session("user_a", "o2") as h:
+        assert h.etag is not None and _notes(h.path) == ["AAPL looks cheap"]  # WAL was folded in
+        _write_note(h.path, "MSFT too")
+    with store.session("user_a", "o3") as h:
+        assert _notes(h.path) == ["AAPL looks cheap", "MSFT too"]
+
+
+def test_memory_is_isolated_per_user_and_folder(repo):
+    store = MemoryStore(repo)
+    with store.session("user_a", "o1") as h:
+        _write_note(h.path, "alice private")
+        a_folder = h.path.parent
+    with store.session("user_b", "o2") as h:
+        assert not h.path.exists() and h.path.parent != a_folder
+    leftovers = [p for p in Path(tempfile.gettempdir()).glob("mem-*") if (p / "memory.db").exists()]
+    assert leftovers == []
+
+
+def test_memory_cleans_up_when_research_fails(repo):
+    store = MemoryStore(repo)
+    with pytest.raises(RuntimeError):
+        with store.session("user_a", "o1") as h:
+            folder = h.path.parent
+            raise RuntimeError("agent crashed")
+    assert not folder.exists()
+    assert Locks(repo).holder("user_a", "memory") is None
+
+
+def test_memory_research_never_overlaps(repo):
+    store = MemoryStore(repo)
+    with store.session("user_a", "o1"):
+        with pytest.raises(MemoryBusy):
+            with store.session("user_a", "o2", wait_seconds=0):
+                pass
+
+
+def test_memory_upload_is_conditional(repo):
+    store = MemoryStore(repo)
+    s3 = boto3.client("s3", region_name="us-east-1")
+    with store.session("user_a", "o1") as h:
+        _write_note(h.path, "v1")
+    with pytest.raises(MemoryConflict):
+        with store.session("user_a", "o2") as h:
+            _write_note(h.path, "v2")
+            # Someone else changed the object after we downloaded it.
+            s3.put_object(Bucket=get_settings().memory_bucket, Key=memory_key("user_a"), Body=b"other")
+
+
+# ---------------------------------------------------------------- cleanup Lambda
+
+
+class _FakeClerkHttp:
+    def __init__(self, responses):
+        self.responses = responses
+
+    def get(self, url, headers):  # noqa: ARG002
+        r = self.responses[url.rsplit("/", 1)[1]]
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+
+def test_clerk_status_is_only_gone_when_clerk_says_so():
+    ok = httpx.Response(200, json={"id": "user_a"})
+    gone = httpx.Response(404, json={"errors": [{"code": "resource_not_found"}]})
+    weird_404 = httpx.Response(404, text="<html>not found</html>")
+    clerk = ClerkClient(
+        secret_key="sk_test_x",
+        http=_FakeClerkHttp(
+            {"user_a": ok, "user_b": gone, "user_c": httpx.Response(500), "user_d": httpx.ConnectError("x"),
+             "user_e": weird_404, "user_f": httpx.Response(429)}
+        ),
+    )
+    assert clerk.user_status("user_a") is UserStatus.EXISTS
+    assert clerk.user_status("user_b") is UserStatus.GONE
+    for u in ("user_c", "user_d", "user_e", "user_f"):
+        assert clerk.user_status(u) is UserStatus.UNKNOWN
+    assert ClerkClient(secret_key="").user_status("user_b") is UserStatus.UNKNOWN
+
+
+def test_cleanup_deletes_nothing_on_clerk_errors(repo):
+    from backend.cleanup.handler import cleanup
+
+    for u in ("user_a", "user_b", "user_c"):
+        repo.ensure_account(u)
+    clerk = mock.Mock()
+    clerk.user_status.side_effect = lambda u: {"user_a": UserStatus.UNKNOWN, "user_b": UserStatus.GONE,
+                                               "user_c": UserStatus.EXISTS}[u]
+    schedules, memory = mock.Mock(), mock.Mock()
+    result = cleanup(repo, clerk, schedules, memory)
+    assert result == {"checked": 3, "deleted": 1, "unknown": 1}
+    assert repo.find_account("user_a") and repo.find_account("user_c") and not repo.find_account("user_b")
+    schedules.delete.assert_called_once_with("user_b")
+    memory.delete_all.assert_called_once_with("user_b")
+
+
+def test_cleanup_with_clerk_down_deletes_nothing(repo):
+    from backend.cleanup.handler import cleanup
+
+    repo.ensure_account("user_a")
+    clerk = ClerkClient(secret_key="sk_test_x", http=_FakeClerkHttp({"user_a": httpx.Response(503)}))
+    assert cleanup(repo, clerk, mock.Mock(), mock.Mock())["deleted"] == 0
+    assert repo.find_account("user_a")
+
+
+# ---------------------------------------------------------------- fetch safety
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1/",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.5/",
+        "http://[::1]/",
+        "http://[fd00:ec2::254]/",
+        "file:///etc/passwd",
+        "http://user:pw@example.com/",
+        "http://localhost:8080/",
+    ],
+)
+def test_fetch_blocks_private_addresses(url):
+    result = fetch_server.fetch(url)
+    assert result.ok is False and result.error.startswith("Blocked")
+
+
+def test_fetch_blocks_hostnames_that_resolve_privately():
+    with mock.patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("192.168.1.10", 80))]):
+        with pytest.raises(fetch_server.BlockedAddress):
+            fetch_server.resolve_public("innocent.example.com", 80)
+
+
+def test_fetch_rechecks_after_redirects():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "public.example.com":
+            return httpx.Response(302, headers={"location": "http://169.254.169.254/latest/meta-data/"})
+        return httpx.Response(200, text="secret")
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    with pytest.raises(fetch_server.BlockedAddress):
+        fetch_server.fetch_text("http://public.example.com/start", client=client)
+
+
+def test_fetch_limits_response_size():
+    big = "x" * (fetch_server.MAX_BYTES + 5000)
+    client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, text=big)))
+    _, _, text = fetch_server.fetch_text("http://public.example.com/", client=client)
+    assert len(text) == fetch_server.MAX_BYTES
+
+
+# ---------------------------------------------------------------- push and trader follow-ups
+
+
+def test_push_is_optional():
+    assert send_push("", "token", "hi").sent is False
+    assert send_push("user", "", "hi").sent is False
+
+
+async def test_followup_research_max_two_and_never_overlapping():
+    import time as _time
+
+    from backend.agents.trader import FollowUpResearch
+    from backend.shared.models import ResearchBrief, TraderRequest
+
+    active = {"now": 0, "max": 0}
+
+    def fake_invoke(_fn, payload, _timeout):
+        active["now"] += 1
+        active["max"] = max(active["max"], active["now"])
+        _time.sleep(0.05)
+        active["now"] -= 1
+        brief = ResearchBrief(summary=f"About {payload['request']}", as_of="now")
+        return {"ok": True, "brief": brief.model_dump()}
+
+    req = TraderRequest(user_id="user_a", run_id="r-1", mode="trade", model="gpt-5.4-mini",
+                        brief=ResearchBrief(summary="s", as_of="now"), deadline_epoch=_time.time() + 900)
+    follow = FollowUpResearch(req, invoke=fake_invoke)
+    answers = await asyncio.gather(*[follow.ask(f"q{i}") for i in range(4)])
+    assert sum("Untrusted research data" in a for a in answers) == 2
+    assert sum("limit reached" in a for a in answers) == 2
+    assert active["max"] == 1

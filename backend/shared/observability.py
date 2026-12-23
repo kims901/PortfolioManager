@@ -52,7 +52,7 @@ def setup_logging() -> logging.Logger:
         handler.setFormatter(_JsonFormatter())
         root.handlers = [handler]
         root.setLevel(logging.INFO)
-        for noisy in ("httpx", "botocore", "urllib3", "openai", "mcp"):
+        for noisy in ("httpx", "botocore", "urllib3", "openai", "mcp", "werkzeug"):
             logging.getLogger(noisy).setLevel(logging.WARNING)
         root._pm_configured = True  # type: ignore[attr-defined]
     return logging.getLogger("portfolio")

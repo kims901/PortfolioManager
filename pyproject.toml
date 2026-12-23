@@ -21,7 +21,7 @@ dependencies = [
 dev = [
   "pytest==9.2.0",
   "pytest-asyncio",
-  "moto[dynamodb,s3,scheduler,awslambda,secretsmanager]==5.2.7",
+  "moto[server,dynamodb,s3,scheduler,awslambda,secretsmanager]==5.2.7",
   "ruff==0.17.8",
   "mypy==2.5.0",
   "pip-audit",

@@ -51,6 +51,17 @@ def idempotency_key(run_id: str, side: str, symbol: str, quantity: int, rational
     return hashlib.sha256(raw.encode()).hexdigest()[:40]
 
 
+def ddb_safe(value: Any) -> Any:
+    """DynamoDB rejects floats: store them as Decimal (via text, so no binary rounding noise)."""
+    if isinstance(value, float):
+        return Decimal(repr(value))
+    if isinstance(value, dict):
+        return {k: ddb_safe(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [ddb_safe(v) for v in value]
+    return value
+
+
 def _positions(item: dict[str, Any]) -> dict[str, Position]:
     out: dict[str, Position] = {}
     for symbol, data in (item.get("holdings") or {}).items():
@@ -404,13 +415,13 @@ class Repository:
     # ------------------------------------------------------------------ runs
 
     def put_run(self, user_id: str, run_id: str, **fields: Any) -> None:
-        self.runs.put_item(Item={"user_id": user_id, "run_id": run_id, "created_at": iso(), **fields})
+        self.runs.put_item(Item=ddb_safe({"user_id": user_id, "run_id": run_id, "created_at": iso(), **fields}))
 
     def update_run(self, user_id: str, run_id: str, **fields: Any) -> None:
         if not fields:
             return
         names = {f"#f{i}": k for i, k in enumerate(fields)}
-        values = {f":v{i}": v for i, v in enumerate(fields.values())}
+        values = {f":v{i}": ddb_safe(v) for i, v in enumerate(fields.values())}
         self.runs.update_item(
             Key={"user_id": user_id, "run_id": run_id},
             UpdateExpression="SET " + ", ".join(f"#f{i} = :v{i}" for i in range(len(fields))),

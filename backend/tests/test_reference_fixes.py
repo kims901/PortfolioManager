@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import threading
 from datetime import UTC, datetime
 from decimal import Decimal
 from unittest import mock
@@ -116,25 +115,29 @@ def test_reads_do_not_write(repo, prices, onboarded):
 
 # 6. Trades loaded and saved the whole account, so simultaneous trades could be lost.
 def test_simultaneous_trades_are_not_lost(repo, prices, onboarded):
-    errors: list[Exception] = []
+    """Trade B lands between trade A's read and A's write. A's write must fail its version check,
+    re-read and retry, so both trades count. (moto is not atomic across threads, so the race is
+    staged deterministically instead of with threads; DynamoDB itself enforces the condition.)"""
+    other = _service(Repository(), prices, onboarded, run="r-b")
+    real = repo.client.transact_write_items
+    calls = {"n": 0}
 
-    def buy(i: int) -> None:
-        try:
-            result = _service(Repository(), prices, onboarded, run=f"r-{i}").trade("buy", "AAPL", 1, f"lot {i}")
-            assert result.status == "executed", result.message
-        except Exception as e:  # noqa: BLE001
-            errors.append(e)
+    def interleaved(**kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            assert other.trade("buy", "MSFT", 2, "trade B").status == "executed"
+        return real(**kwargs)
 
-    threads = [threading.Thread(target=buy, args=(i,)) for i in range(8)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert not errors
+    with mock.patch.object(repo.client, "transact_write_items", side_effect=interleaved):
+        result = _service(repo, prices, onboarded, run="r-a").trade("buy", "AAPL", 3, "trade A")
+    assert result.status == "executed"
+    assert calls["n"] == 2  # A was retried after B changed the account
     account = repo.get_account(onboarded)
-    assert _positions(account)["AAPL"].quantity == 8
-    assert Decimal(account["balance"]) == money(Decimal("10000") - 8 * money(Decimal("100.2")))
-    assert len(repo.list_trades(onboarded)) == 8
+    positions = _positions(account)
+    assert positions["AAPL"].quantity == 3 and positions["MSFT"].quantity == 2
+    spent = money(3 * money(Decimal("100.2"))) + money(2 * money(Decimal("200.4")))
+    assert Decimal(account["balance"]) == Decimal("10000") - spent
+    assert len(repo.list_trades(onboarded)) == 2
 
 
 def test_repeated_trade_is_idempotent(repo, prices, onboarded):
