@@ -13,6 +13,7 @@ how its trades actually performed.
 - What changed from the reference app, and why: [docs/DECISIONS.md](docs/DECISIONS.md)
 - Frontend code guide, file by file: [docs/FRONTEND_CODE_GUIDE.md](docs/FRONTEND_CODE_GUIDE.md)
 - Backend code guide, file by file: [docs/BACKEND_CODE_GUIDE.md](docs/BACKEND_CODE_GUIDE.md)
+- AWS infrastructure and deploy guide, file by file: [docs/AWS_DEPLOY_GUIDE.md](docs/AWS_DEPLOY_GUIDE.md)
 - Rules for contributors and AI tools: [CLAUDE.md](CLAUDE.md)
 
 ## Accounts and keys you need
