@@ -1,0 +1,20 @@
+{
+  "_comment": "Non-secret settings. The deploy workflow passes these to CloudFormation; locally, copy the first three into .env. Keep STACK_PREFIX as portfolio-manager: the deploy role's permissions are scoped to it.",
+  "AWS_REGION": "us-east-1",
+  "STACK_PREFIX": "portfolio-manager",
+  "RUN_EVERY_N_MINUTES": 60,
+  "RUN_EVEN_WHEN_MARKET_IS_CLOSED": false,
+  "USE_MANY_MODELS": false,
+  "DAILY_RUN_CAP": 24,
+  "CLERK_JWT_TEMPLATE": "portfolio-manager",
+  "CLERK_AUDIENCE": "portfolio-manager-api",
+  "ENABLE_WAF": true,
+  "WAF_RATE_LIMIT": 1000,
+  "AGENT_RESERVED_CONCURRENCY": 0,
+  "LOG_RETENTION_DAYS": 30,
+  "ALARM_EMAIL": "",
+  "MONTHLY_BUDGET_USD": 0,
+  "DOMAIN_NAME": "",
+  "CERTIFICATE_ARN": "",
+  "HOSTED_ZONE_ID": ""
+}

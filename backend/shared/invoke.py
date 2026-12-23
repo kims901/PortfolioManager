@@ -49,6 +49,8 @@ def invoke_sync(function: str, payload: dict[str, Any], read_timeout: int) -> di
 
 def invoke_async(function: str, payload: dict[str, Any]) -> None:
     if function in _local_handlers:
-        _local_handlers[function](payload)
+        import threading
+
+        threading.Thread(target=_local_handlers[function], args=(payload,), daemon=True).start()
         return
     _client(10).invoke(FunctionName=function, InvocationType="Event", Payload=json.dumps(payload).encode())

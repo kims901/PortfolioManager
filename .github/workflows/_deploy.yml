@@ -1,0 +1,310 @@
+name: deploy-steps
+
+# Reusable deployment, called by deploy.yml (every push to main) and rollback.yml.
+# Outside CloudFormation this only pushes images, uploads templates and site files,
+# clears the CloudFront cache, configures Clerk and runs checks.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+      allow_data_replacement:
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Check required secrets
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          DEPLOY_ROLE: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          CLERK_PUBLISHABLE_KEY: ${{ secrets.CLERK_PUBLISHABLE_KEY }}
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+        run: |
+          missing=()
+          for name in CLERK_PUBLISHABLE_KEY CLERK_SECRET_KEY OPENAI_API_KEY TAVILY_API_KEY; do
+            [[ -n "${!name}" ]] || missing+=("$name")
+          done
+          if [[ -z "$DEPLOY_ROLE" ]]; then
+            for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+              [[ -n "${!name}" ]] || missing+=("$name")
+            done
+          fi
+          if (( ${#missing[@]} )); then
+            echo "::error::Missing GitHub secrets: ${missing[*]}. Add them under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          echo "All required secrets are set."
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install deploy tools
+        run: uv sync --frozen
+
+      - name: Read settings
+        id: cfg
+        run: |
+          uv run python scripts/deploy.py config >> "$GITHUB_ENV"
+          echo "arch=$(uv run python scripts/deploy.py architecture)" >> "$GITHUB_OUTPUT"
+
+      - name: AWS credentials (OIDC role)
+        if: vars.AWS_DEPLOY_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-duration-seconds: 7200
+      - name: AWS credentials (access keys)
+        if: vars.AWS_DEPLOY_ROLE_ARN == ''
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Foundation stack
+        id: foundation
+        run: |
+          set -euo pipefail
+          name="${STACK_PREFIX}-foundation"
+          existing="$(uv run python scripts/deploy.py oidc-provider --foundation-stack "$name")"
+          role="$(uv run python scripts/deploy.py outputs "$name" | jq -r '.CloudFormationExecutionRoleArn // empty')"
+          uv run python scripts/deploy.py stack "$name" infra/foundation.yaml \
+            --param "GitHubOwner=${GITHUB_REPOSITORY%%/*}" \
+            --param "GitHubRepo=${GITHUB_REPOSITORY##*/}" \
+            --param "ExistingOidcProviderArn=${existing}" \
+            ${role:+--role-arn "$role"} \
+            --outputs-file /tmp/foundation.json
+          {
+            echo "role=$(jq -r .CloudFormationExecutionRoleArn /tmp/foundation.json)"
+            echo "bucket=$(jq -r .ArtifactBucketName /tmp/foundation.json)"
+            echo "api_repo=$(jq -r .ApiRepositoryUri /tmp/foundation.json)"
+            echo "agents_repo=$(jq -r .AgentsRepositoryUri /tmp/foundation.json)"
+            echo "deploy_role=$(jq -r .GitHubDeployRoleArn /tmp/foundation.json)"
+          } >> "$GITHUB_OUTPUT"
+        env:
+          ALLOW_DATA_REPLACEMENT: ${{ inputs.allow_data_replacement }}
+
+      - name: Log in to ECR
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: steps.cfg.outputs.arch == 'arm64'
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Images already pushed for this commit?
+        id: existing
+        env:
+          API_REPO: ${{ steps.foundation.outputs.api_repo }}
+          AGENTS_REPO: ${{ steps.foundation.outputs.agents_repo }}
+          TAG: ${{ inputs.ref }}
+        run: |
+          for kind in api agents; do
+            repo_var="${kind^^}_REPO"; repo="${!repo_var}"
+            digest="$(aws ecr describe-images --repository-name "${repo#*/}" --image-ids imageTag="$TAG" \
+              --query 'imageDetails[0].imageDigest' --output text 2>/dev/null || true)"
+            [[ "$digest" == "None" ]] && digest=""
+            echo "${kind}=${digest}" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Build and push api image
+        id: api_image
+        if: steps.existing.outputs.api == ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/api.Dockerfile
+          platforms: linux/${{ steps.cfg.outputs.arch == 'arm64' && 'arm64' || 'amd64' }}
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ steps.foundation.outputs.api_repo }}:${{ inputs.ref }}
+
+      - name: Build and push agents image
+        id: agents_image
+        if: steps.existing.outputs.agents == ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/agents.Dockerfile
+          platforms: linux/${{ steps.cfg.outputs.arch == 'arm64' && 'arm64' || 'amd64' }}
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ steps.foundation.outputs.agents_repo }}:${{ inputs.ref }}
+
+      - name: Image digests
+        id: images
+        env:
+          API_REPO: ${{ steps.foundation.outputs.api_repo }}
+          AGENTS_REPO: ${{ steps.foundation.outputs.agents_repo }}
+          API_DIGEST: ${{ steps.existing.outputs.api || steps.api_image.outputs.digest }}
+          AGENTS_DIGEST: ${{ steps.existing.outputs.agents || steps.agents_image.outputs.digest }}
+        run: |
+          [[ "$API_DIGEST" == sha256:* && "$AGENTS_DIGEST" == sha256:* ]] || { echo "::error::Missing image digest"; exit 1; }
+          echo "api=${API_REPO}@${API_DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "agents=${AGENTS_REPO}@${AGENTS_DIGEST}" >> "$GITHUB_OUTPUT"
+
+      - name: Configure Clerk (JWT template)
+        id: clerk
+        env:
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          CLERK_PUBLISHABLE_KEY: ${{ secrets.CLERK_PUBLISHABLE_KEY }}
+        run: uv run python scripts/configure_clerk.py --template "$CLERK_JWT_TEMPLATE" --audience "$CLERK_AUDIENCE"
+
+      - name: Data stack
+        env:
+          ROLE: ${{ steps.foundation.outputs.role }}
+          BUCKET: ${{ steps.foundation.outputs.bucket }}
+          ALLOW_DATA_REPLACEMENT: ${{ inputs.allow_data_replacement }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          MASSIVE_API_KEY: ${{ secrets.MASSIVE_API_KEY }}
+          PUSHOVER_TOKEN: ${{ secrets.PUSHOVER_TOKEN }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          GROK_API_KEY: ${{ secrets.GROK_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          uv run python scripts/deploy.py stack "${STACK_PREFIX}-data" infra/data.yaml \
+            --role-arn "$ROLE" --bucket "$BUCKET" \
+            --secret-param OpenAIApiKey=OPENAI_API_KEY \
+            --secret-param TavilyApiKey=TAVILY_API_KEY \
+            --secret-param ClerkSecretKey=CLERK_SECRET_KEY \
+            --secret-param MassiveApiKey=MASSIVE_API_KEY \
+            --secret-param PushoverToken=PUSHOVER_TOKEN \
+            --secret-param DeepseekApiKey=DEEPSEEK_API_KEY \
+            --secret-param GoogleApiKey=GOOGLE_API_KEY \
+            --secret-param GrokApiKey=GROK_API_KEY \
+            --secret-param OpenRouterApiKey=OPENROUTER_API_KEY
+
+      - name: Backend and frontend stacks
+        id: stacks
+        env:
+          ROLE: ${{ steps.foundation.outputs.role }}
+          BUCKET: ${{ steps.foundation.outputs.bucket }}
+          ALLOW_DATA_REPLACEMENT: ${{ inputs.allow_data_replacement }}
+          API_IMAGE: ${{ steps.images.outputs.api }}
+          AGENTS_IMAGE: ${{ steps.images.outputs.agents }}
+          ISSUER: ${{ steps.clerk.outputs.issuer }}
+        run: |
+          set -euo pipefail
+          parties() {
+            uv run python scripts/deploy.py outputs "${STACK_PREFIX}-frontend" \
+              | jq -r '[.SiteUrl, .CloudFrontUrl] | map(select(. != null)) | unique | join(",")'
+          }
+          backend() {
+            uv run python scripts/deploy.py stack "${STACK_PREFIX}-backend" infra/backend.yaml \
+              --role-arn "$ROLE" --bucket "$BUCKET" --outputs-file /tmp/backend.json \
+              --param "DataStackName=${STACK_PREFIX}-data" \
+              --param "ApiImageUri=${API_IMAGE}" \
+              --param "AgentsImageUri=${AGENTS_IMAGE}" \
+              --param "ClerkIssuer=${ISSUER}" \
+              --param "ClerkAudience=${CLERK_AUDIENCE}" \
+              --param "ClerkAuthorizedParties=$1" \
+              --param "RunEveryNMinutes=${RUN_EVERY_N_MINUTES}" \
+              --param "RunEvenWhenMarketIsClosed=${RUN_EVEN_WHEN_MARKET_IS_CLOSED}" \
+              --param "UseManyModels=${USE_MANY_MODELS}" \
+              --param "DailyRunCap=${DAILY_RUN_CAP}" \
+              --param "AgentReservedConcurrency=${AGENT_RESERVED_CONCURRENCY}" \
+              --param "LogRetentionDays=${LOG_RETENTION_DAYS}" \
+              --param "AlarmEmail=${ALARM_EMAIL}" \
+              --param "MonthlyBudgetUsd=${MONTHLY_BUDGET_USD}"
+          }
+          before="$(parties)"
+          backend "$before"
+          api_domain="$(jq -r .ApiDomain /tmp/backend.json)"
+          uv run python scripts/deploy.py stack "${STACK_PREFIX}-frontend" infra/frontend.yaml \
+            --role-arn "$ROLE" --bucket "$BUCKET" --outputs-file /tmp/frontend.json \
+            --param "ApiDomain=${api_domain}" \
+            --param "EnableWaf=${ENABLE_WAF}" \
+            --param "WafRateLimit=${WAF_RATE_LIMIT}" \
+            --param "DomainName=${DOMAIN_NAME}" \
+            --param "CertificateArn=${CERTIFICATE_ARN}" \
+            --param "HostedZoneId=${HOSTED_ZONE_ID}"
+          after="$(parties)"
+          if [[ "$after" != "$before" ]]; then
+            echo "Site address changed (first deployment or new domain): updating the API's allowed origins."
+            backend "$after"
+          fi
+          {
+            echo "site_url=$(jq -r .SiteUrl /tmp/frontend.json)"
+            echo "bucket=$(jq -r .SiteBucketName /tmp/frontend.json)"
+            echo "distribution=$(jq -r .DistributionId /tmp/frontend.json)"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build site
+        working-directory: frontend
+        env:
+          VITE_CLERK_PUBLISHABLE_KEY: ${{ secrets.CLERK_PUBLISHABLE_KEY }}
+          VITE_CLERK_JWT_TEMPLATE: ${{ env.CLERK_JWT_TEMPLATE }}
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Upload site and clear the cache
+        env:
+          SITE_BUCKET: ${{ steps.stacks.outputs.bucket }}
+          DISTRIBUTION: ${{ steps.stacks.outputs.distribution }}
+        run: |
+          set -euo pipefail
+          # Hashed assets can be cached for a year; keep older ones so open tabs keep working.
+          aws s3 sync frontend/dist/assets "s3://${SITE_BUCKET}/assets" --cache-control "public,max-age=31536000,immutable"
+          aws s3 sync frontend/dist "s3://${SITE_BUCKET}" --exclude "assets/*" --cache-control "no-cache" --delete
+          aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION" --paths "/*" --query Invalidation.Id --output text
+
+      - name: Smoke tests
+        run: uv run python scripts/smoke_test.py "${{ steps.stacks.outputs.site_url }}"
+
+      - name: Summary
+        if: always()
+        env:
+          SITE_URL: ${{ steps.stacks.outputs.site_url }}
+          DEPLOY_ROLE: ${{ steps.foundation.outputs.deploy_role }}
+          FOUNDATION: ${{ steps.foundation.outcome }}
+          IMAGES: ${{ steps.images.outcome }}
+          STACKS: ${{ steps.stacks.outcome }}
+          SMOKE: ${{ job.status }}
+          REF: ${{ inputs.ref }}
+        run: |
+          {
+            echo "## Portfolio Manager deployment"
+            echo ""
+            echo "| Step | Result |"
+            echo "|---|---|"
+            echo "| Commit | \`${REF}\` |"
+            echo "| Foundation stack | ${FOUNDATION} |"
+            echo "| Lambda images | ${IMAGES} |"
+            echo "| Data, backend and frontend stacks | ${STACKS} |"
+            echo "| Job | ${SMOKE} |"
+            echo ""
+            [[ -n "$SITE_URL" ]] && echo "**Site:** ${SITE_URL}"
+            echo ""
+            [[ -n "$DEPLOY_ROLE" ]] && echo "To stop using access keys, set the repository variable \`AWS_DEPLOY_ROLE_ARN\` to \`${DEPLOY_ROLE}\`, then delete the AWS key secrets."
+          } >> "$GITHUB_STEP_SUMMARY"
+          [[ -n "$SITE_URL" ]] && echo "Site URL: ${SITE_URL}" || true

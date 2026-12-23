@@ -1,0 +1,39 @@
+name: deploy
+
+# Every push to main creates or updates everything in AWS. The manual button runs
+# the same deployment; its input is the only way to allow a change that would
+# replace or delete a table, the memory bucket or a secret.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      allow_data_replacement:
+        description: 'Only if a deploy stopped to protect data: type "I understand data will be replaced"'
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+# One deployment at a time, and never cancel one that is running.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ github.sha }}
+
+  deploy:
+    needs: checks
+    uses: ./.github/workflows/_deploy.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      ref: ${{ github.sha }}
+      allow_data_replacement: ${{ inputs.allow_data_replacement || '' }}
+    secrets: inherit
