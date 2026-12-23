@@ -1,0 +1,265 @@
+# Backend code guide
+
+Written Dec 23, 2026, for `main` at commit 246a312. The AWS infrastructure and deploy guide will follow as a separate file.
+
+## How to read this guide
+
+The backend is about 5,900 lines of Python 3.13 in `backend/`, split into five Lambda functions that share one library. The API Lambda (FastAPI) answers every `/api` call from the frontend and never calls a model. A run is three more Lambdas built from one Docker image: the planner decides whether to run and what to research, the researcher reads the web and its memory, and the trader buys or sells through tools. A fifth Lambda cleans up deleted users once a day. Data lives in seven DynamoDB tables and one S3 bucket, keys live in Secrets Manager, and each user’s schedule is an EventBridge Scheduler entry.
+
+This guide covers `main` at commit 246a312, file by file in reading order. The [Frontend code guide](FRONTEND_CODE_GUIDE.md) covers `frontend/`, and the AWS templates, scripts and workflows get their own guide later.
+
+```mermaid
+flowchart TD
+  API["API Lambda (FastAPI)<br/>Run now: POST /api/runs"] -- "async invoke" --> P
+  SCH["EventBridge Scheduler<br/>one schedule per user"] -- "user_id and trigger only" --> P
+  P["planner.py<br/>checks market hours, run lock, daily cap<br/>one small model call picks the research focus"]
+  P -- "initial research" --> R["researcher.py<br/>returns a ResearchBrief with sources<br/>MCP: fetch, tavily_search, memory"]
+  P -- "brief, then trade" --> T["trader.py<br/>trades or holds, writes the appraisal<br/>MCP: accounts, market data, push"]
+  T -- "up to 2 follow-ups" --> R
+  R --> S3[("S3 memory bucket<br/>one SQLite file per user")]
+  T --> DDB[("DynamoDB, 7 tables<br/>each trade is one guarded transaction")]
+```
+
+API Lambda (FastAPI) · Run now: POST /api/runs\
+EventBridge Scheduler · One schedule per user\
+async invoke\
+user\_id and trigger only\
+planner.py · Checks market hours, the run lock and the daily cap · One small model call picks the research focus\
+1\. initial research\
+2\. brief, then trade\
+researcher.py · Returns a ResearchBrief with sources · MCP: fetch, tavily\_search, memory\
+trader.py · Trades or holds, writes the appraisal · MCP: accounts, market data, push\
+up to 2 follow-ups\
+S3 memory bucket · One SQLite file per user, locked per call\
+DynamoDB (7 tables) · Each trade is one guarded transaction
+
+The API only starts a run; the planner owns it from there and always records a final status. The trader is the only part that can change an account, and it does so through the accounts MCP server, which uses code-set user IDs and DynamoDB transactions.
+
+### The five files worth reading first
+
+1. `backend/api/app.py`: every endpoint the frontend calls.
+2. `backend/agents/planner.py`: how a run starts, what it checks, and how it ends.
+3. `backend/shared/db.py`: the tables and the trade transaction.
+4. `backend/agents/trader.py` with `backend/agents/templates.py`: the trading agent and its rules.
+5. `backend/shared/config.py`: every setting and limit in one place.
+
+### Folder map
+
+| Path | What lives there |
+| --- | --- |
+| `backend/api/` | FastAPI app, its dependencies, and the Lambda handler |
+| `backend/agents/` | Planner, researcher and trader Lambdas, prompts, MCP launch settings, the local mocked cycle |
+| `backend/mcp_servers/` | Accounts, market (simulator), push and safe-fetch MCP servers; pinned Node servers in `node/` |
+| `backend/shared/` | Config, keys, auth, DynamoDB repository, money, prices, market hours, limits, schedules, memory, logging |
+| `backend/cleanup/` | Daily job that removes data for users deleted in Clerk |
+| `backend/tests/` | pytest suite with every outside service mocked |
+| `backend/local_server.py` | Runs the whole backend on your machine |
+| `docker/` | The two Lambda images: API (also cleanup) and agents |
+| `pyproject.toml`, `uv.lock`, `.env.example`, `config/settings.json` | Dependencies and settings |
+
+## 1. Project setup and configuration
+
+**`pyproject.toml`** (repo root): one Python project for the whole backend, Python 3.13 only, managed with `uv` (`uv.lock` pins every version; it’s generated, don’t edit it). Runtime libraries: `openai-agents` (the OpenAI Agents SDK that runs the planner’s focus call, the researcher and the trader), `mcp` (to write and talk to MCP tool servers), `fastapi` and `mangum` (the API and its Lambda adapter), `boto3` (AWS), `pydantic` (every object passed between parts), `pyjwt[crypto]` (verifying Clerk tokens), `httpx` (outbound HTTP), `exchange-calendars` (NYSE trading days and holidays), `massive` (the live market-data client), `markdownify` (turning fetched web pages into text) and `certifi`. The dev group adds pytest, `moto` (fake AWS for tests), ruff, mypy, pip-audit, cfn-lint, actionlint and uvicorn. `[tool.uv] package = false` means the code runs as modules from the repo root (`python -m backend.local_server`), not as an installed package. The ruff rules include `S` (security checks), and pytest runs async tests automatically.
+
+**`.env.example`**: copy to `.env` at the repo root for local runs (never commit `.env`). It has three groups: app settings (`RUN_EVERY_N_MINUTES`, `RUN_EVEN_WHEN_MARKET_IS_CLOSED`, `USE_MANY_MODELS`, `DAILY_RUN_CAP`), Clerk keys for a development instance plus `CLERK_AUDIENCE`, and API keys. `OPENAI_API_KEY` and `TAVILY_API_KEY` are needed for real agent runs. `MASSIVE_API_KEY` switches prices from the simulator to live data, `PUSHOVER_TOKEN` turns on push notifications, and the DeepSeek, Google, Grok and OpenRouter keys are only used when `USE_MANY_MODELS` is on.
+
+**`config/settings.json`**: the non-secret settings for AWS. The deploy workflow passes each value to CloudFormation as a parameter, and the templates hand them to the Lambdas as environment variables. Besides the four app settings it sets the region (`us-east-1`), `STACK_PREFIX` (keep it `portfolio-manager`, because the deploy role’s permissions are scoped to that name), the Clerk JWT template and audience, WAF on or off and its rate limit, agent concurrency, log retention, an alarm email, a monthly budget, and an optional custom domain. The AWS guide will cover these in detail.
+
+**`backend/shared/config.py`**: reads those environment variables once (`get_settings()` is cached) into a frozen `Settings` object: the app settings, every DynamoDB table name, the memory S3 bucket, the secret ARNs, Clerk issuer, audience and allowed origins, the EventBridge schedule group, role and dead-letter queue, and the names of the three agent Lambdas. Locally, `load_dotenv_if_local()` reads `.env` first, and it never runs inside Lambda. The file also holds the app’s fixed limits as constants, which is the first place to look when you want to change behavior:
+
+| Constant | Value | What it controls |
+| --- | --- | --- |
+| `DEFAULT_MODEL`, `PLANNER_MODEL` | `gpt-5.4-mini` | The model used when only one is allowed, and the planner’s model |
+| `SELECTABLE_MODELS` | 5 models | What users can pick when `USE_MANY_MODELS` is on |
+| `INITIAL_BALANCE` | 10000 | Starting simulated cash |
+| `SPREAD` | 0.002 | 0.2% price spread applied to every simulated trade |
+| `MAX_TURNS` | 30 | Agent turns per run |
+| `MAX_FOLLOWUP_RESEARCH` | 2 | Extra research calls the trader can make |
+| `MAX_TRADES_PER_RUN` | 10 | Trades per run |
+| `MIN_SCHEDULE_MINUTES` | 15 | Shortest schedule interval |
+| Timeouts | 45 s to 560 s | Planner focus call, researcher and trader agents and Lambdas, each model call and MCP session, sized to fit Lambda’s 15-minute limit |
+
+`user_models()` returns the trader and researcher model for an account, falling back to the default if a saved choice is no longer allowed.
+
+**`backend/mcp_servers/node/package.json`**: pins two Node MCP servers that get packaged into the agents’ Docker image: `tavily-mcp` (web search) and `mcp-memory-libsql` (the researcher’s memory). They are installed at build time and never fetched with `npx` at run time, and the MCP SDK is overridden to a patched version.
+
+## 2. The API (`backend/api/`)
+
+**`backend/api/handler.py`**: the API Lambda’s entry point, nine lines. It sets up JSON logging and wraps the FastAPI `app` in `Mangum`, which turns API Gateway HTTP API events into ASGI requests and back. `lifespan="off"` because a Lambda has no startup or shutdown phase to run.
+
+**`backend/api/deps.py`**: FastAPI dependencies, each a small function that a route asks for with `Depends(...)`. The repository and token verifier are cached per Lambda container (`lru_cache`), so DynamoDB clients and Clerk’s signing keys are reused across requests. Tests swap any of these out with `app.dependency_overrides`. The most important one is `current_user`: it reads the `Authorization: Bearer` header, verifies the token through `TokenVerifier` (in `shared/auth.py`), and returns a `Principal` whose `user_id` is the Clerk user ID. Any failure is a plain 401 “Sign in required”. Every other route takes the user from here, never from the URL or body, so one user can never ask for another user’s data.
+
+**`backend/api/app.py`**: every endpoint, about 450 lines. It turns off the OpenAPI docs pages, adds `Cache-Control: no-store` and `nosniff` to every response, and maps two exceptions to clean errors: `LimitExceeded` becomes 429 with a `Retry-After` header, and `AccountMissing` becomes 404. Money is stored as `Decimal` and only turned into JSON numbers at the edge (`_num`).
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /api/health` | Returns ok; the only route with no sign-in |
+| `POST /api/me` | Creates the user’s one account on first call (a conditional write, so two tabs can’t create two), returns `onboarded` and `style` |
+| `GET /api/styles` | The four starting styles |
+| `POST /api/onboarding` | Saves the chosen style and its starting strategy once (409 if already chosen) and records the first $10,000 chart point |
+| `GET /api/market` | Price source and whether the market is open |
+| `GET /api/portfolio` | Values the holdings at current prices and returns cash, value, P/L, return %, holdings, value history, strategy, appraisal, next mode, market and any active run |
+| `GET /api/trades`, `/api/activity`, `/api/strategy` | Recent trades with rationale, the run log (with a color per event type) plus the active run, and the strategy with its version history |
+| `POST /api/runs` | “Run now”: checks onboarding, the run lock, the hourly limit (6 an hour) and the daily cap, saves a `queued` run, starts the planner Lambda without waiting, and returns 202 with the run ID |
+| `GET /api/runs`, `/api/runs/{id}` | Run history and one run, including the research brief and appraisal |
+| `GET`, `PUT`, `DELETE /api/schedule` | Read, save or remove the user’s schedule; a save creates or updates the EventBridge schedule and stores the config on the account |
+| `GET`, `PUT /api/settings` | Model choices (rejected unless `USE_MANY_MODELS` is on and the model is allowed) and the Pushover key (letters and digits, at most 64) |
+| `POST /api/account/reset` | Needs `{"confirm": "RESET"}`, at most 5 a day, and no run in progress; clears the account and the research memory |
+| `DELETE /api/account` | Needs `{"confirm": "DELETE"}`; deletes the schedule, all data, the memory, and the user in Clerk (502 if only the Clerk step fails) |
+
+The API itself never calls a language model. The one slow action, a run, is handed to the planner Lambda with an asynchronous invoke, and the frontend then polls `/api/activity` and `/api/runs` to follow it. To add an endpoint, add a function here that takes `user: Principal = Depends(current_user)`, add its response type to `frontend/src/api.ts`, and add a test in `test_api.py`.
+
+## 3. The shared library (`backend/shared/`)
+
+Everything the API, the agents and the MCP servers have in common. None of it knows about HTTP or models, so it’s the easiest part to test. `config.py` is covered in section 1.
+
+### Data and money
+
+**`backend/shared/db.py`**: `Repository`, the only code that touches DynamoDB, about 550 lines. Every method takes the verified user ID and works only inside that user’s partition; the one exception is `all_user_ids`, used by the cleanup job. Seven tables, all keyed by `user_id`:
+
+| Table | Sort key | Holds |
+| --- | --- | --- |
+| accounts | (none) | One item per user: cash `balance`, `holdings` map, `version`, style, strategy and its version, next mode, latest appraisal, schedule, model choices, Pushover key |
+| trades | `sk` (time#trade id) | Every trade with price, total, realized P/L and rationale |
+| history | `ts` | Portfolio value points for the chart |
+| strategies | `version` (number) | Every strategy version with its reason |
+| runs | `run_id` | Each run’s status, mode, focus, brief, appraisal, counts, tokens, duration |
+| logs | `sk` | Activity log rows, deleted after 14 days by TTL |
+| limits | `key` | Locks, rate-limit counters, daily run counts, per-run trade counts, trade idempotency keys, all with TTLs |
+
+The most important method is `execute_trade`. It applies the 0.2% spread, checks cash or shares, and then writes one DynamoDB transaction with four parts: update the account only if `version` is unchanged, claim an idempotency key (built from run, side, symbol, quantity and rationale) so a retried tool call can’t trade twice, count the trade against the 10-per-run limit, and store the trade. If another write changed the account first, it re-reads and tries again, up to 5 times. Selling computes realized P/L against the average cost. `ensure_account` creates the account with a conditional write, so it happens exactly once. `onboard` and `change_strategy` are transactions too, guarded so a style is picked once and strategy versions never collide. `reset_account` deletes the user’s trades, history, strategies, runs and logs and puts the account back to $10,000; `delete_user` also clears the limits table and removes the account.
+
+**`backend/shared/models.py`**: the Pydantic models passed between parts: `Position`, `Trade`, `TradeResult` and `StrategyChangeResult` (what the accounts tools return), `ResearchFocus`, `Source`, `Finding` and `ResearchBrief`, the request and response objects for each Lambda (`PlannerEvent`, `ResearchRequest`/`ResearchResponse`, `TraderRequest`/`TraderResponse`), and the `PerformanceFacts` the trader learns from. The `Field` descriptions double as instructions to the model for structured output.
+
+**`backend/shared/money.py`**: every amount is a `Decimal`: cash and totals rounded to cents, per-share prices to four places, both with banker’s rounding, and floats converted through their text form. Timestamps are UTC ISO-8601 strings ending in `Z`, which sort correctly as text (that’s why they work as DynamoDB sort keys).
+
+**`backend/shared/symbols.py`**: `normalize_symbol` upper-cases and trims a ticker, turns `BRK-B` or `BRK/B` into `BRK.B`, and rejects anything that isn’t a plausible US ticker.
+
+**`backend/shared/portfolio.py`**: read-only valuation. `value_holdings` prices each position and reports any symbol with no price instead of guessing one. `performance_facts` and `facts_text` build the plain-number summary the planner and trader see: value, return, cash, each position’s unrealized and realized P/L, sell win rate, recent rationales and strategy history. Nothing here writes; chart points are saved explicitly after trades and at the end of each run.
+
+### Prices and market hours
+
+**`backend/shared/market_data.py`**: `PriceService` picks one source per process: Massive when `MASSIVE_API_KEY` is set, the simulator otherwise, never mixed. With Massive it tries last trade, then snapshot, then previous close (lower-priced plans reject the first ones, so it remembers which tier works). If none gives a real price it raises `PriceUnavailable`, and the symbol must not be traded. Prices are cached for 20 seconds.
+
+**`backend/shared/simulator.py`**: deterministic fake prices. A ticker’s price at a moment comes from smooth noise seeded by the ticker, so it wanders like a real stock and the same inputs always give the same price.
+
+**`backend/shared/market_hours.py`**: market open or closed from the NYSE calendar in `exchange-calendars`, including holidays and early closes. Any calendar error counts as closed. In simulator mode the market is always open, so local runs never get skipped.
+
+### Limits, schedules and memory
+
+**`backend/shared/limits.py`**: per-user protection in the limits table. `Locks` is a DynamoDB lease lock (the run lock lasts 15 minutes, the memory lock 5) that only its owner can release and that expires on its own if a Lambda dies. `RateLimiter` counts hits per fixed window with a conditional update: “Run now” 6 an hour, schedule changes 30 an hour, settings changes 60 an hour, resets 5 a day, plus the daily run cap (24 by default, counted per UTC day).
+
+**`backend/shared/schedules.py`**: one EventBridge Scheduler schedule per user. `ScheduleConfig` validates the form (interval 15 minutes to 7 days, or a six-field cron whose runs are at least 15 minutes apart, and a real time zone) and computes the next run for the UI. `ScheduleManager.upsert` creates or updates the schedule `u-<user id>` in the app’s schedule group. Its target is the planner Lambda with only `{user_id, trigger: "schedule"}` as input, no retries, events older than 10 minutes dropped, and a dead-letter queue. `PRESETS` is the list the Schedule page shows.
+
+**`backend/shared/memory_store.py`**: the researcher’s long-term memory, one SQLite file per user in S3 at `memory/<user id>/memory.db`. For each research call it takes the memory lock, downloads the file into a new temp folder, lets the memory MCP server use it, checkpoints and integrity-checks it, uploads it only if S3 still has the version it downloaded, and always deletes the folder and releases the lock. A warm Lambda never reuses a folder, so one user’s memory can’t leak to another.
+
+### Keys, auth and logging
+
+**`backend/shared/secrets.py`**: API keys. In AWS, Lambda environment variables hold only the Secrets Manager ARNs (`SECRET_ARNS`); the values are read once per container, kept in memory and never logged. Locally they come from `.env`. Only the names in `KNOWN_KEYS` are read, and a missing key comes back as an empty string, which is how features like push and live prices switch themselves off.
+
+**`backend/shared/auth.py`**: `TokenVerifier` checks each Clerk token (RS256 signature against Clerk’s published keys, cached for an hour, plus issuer, audience, expiry and issued-at). It also checks the authorized party (`azp`) against `CLERK_AUTHORIZED_PARTIES`, which API Gateway can’t do, so a token minted for another site is rejected. The user ID is the token’s `sub`.
+
+**`backend/shared/clerk.py`**: a small Clerk Backend API client: delete a user, check whether a user still exists (answering “unknown” on any doubt, so cleanup never deletes by mistake), and create or update the JWT template, which the deploy uses.
+
+**`backend/shared/llm.py`**: picks the client for a model name: OpenAI by default, or DeepSeek, Grok, Gemini or OpenRouter through their OpenAI-compatible APIs. Every client has automatic retries turned off, so a failed model call fails the step instead of quietly repeating work.
+
+**`backend/shared/invoke.py`**: calls another Lambda, synchronously (planner to researcher and trader) or asynchronously (API to planner), with boto3 retries off. In local mode it calls registered Python handlers in-process instead.
+
+**`backend/shared/observability.py`**: JSON logs that redact anything shaped like an API key or token and identify users only by a short hash; `emit_metric` writes CloudWatch metrics as log lines (Embedded Metric Format); and `ActivityLogTracer`, which turns Agents SDK trace events (agent started, tool called, model responded) into rows in the user’s activity log.
+
+**`backend/shared/styles.py`**: the four starting styles (patience, bold, systematic, crypto), each with a label, a one-line summary and the full starting strategy text.
+
+**`backend/shared/local_infra.py`**: creates the seven tables and the versioned memory bucket in moto for tests and local mode. Its key schemas must match `infra/data.yaml`.
+
+## 4. The agents (`backend/agents/`)
+
+A run is three Lambdas, all built from the same Docker image, that call each other synchronously: the planner calls the researcher, then the trader, and the trader can call the researcher again. Each Lambda gets only the prompt, tools and data it needs, and they pass each other small Pydantic objects (defined in `shared/models.py`), never a chat history. Plain code does everything that doesn’t need a model.
+
+**`backend/agents/planner.py`**: the run coordinator, started by “Run now” (async invoke from the API) or by the user’s EventBridge schedule. `run_planner` goes step by step, and every early exit records a status the Schedule page shows:
+
+1. No account or not onboarded: `skipped_not_ready`.
+2. Market closed (and `RUN_EVEN_WHEN_MARKET_IS_CLOSED` off): `skipped_market_closed`, before any model call, so closed-market schedules cost almost nothing.
+3. Takes the per-user run lock for 15 minutes; if another run holds it: `skipped_locked`. A duplicate delivery of the same run ID is recognized and ignored.
+4. Counts the run against the daily cap: `skipped_limit` when it’s reached.
+5. Marks the run `running`, picks the mode from the account (`trade` or `rebalance`, alternating after each successful run), and builds plain-number performance facts.
+6. The one model call: `decide_focus` asks `PLANNER_MODEL` for a `ResearchFocus` (one or two sentences plus up to 8 symbols), with a 45-second limit. If that fails, `_default_focus` picks a focus in code.
+7. Invokes the researcher and waits. If research fails, the run ends as `research_failed` and nothing is traded.
+8. Checks there are at least 2 minutes left, then invokes the trader with the brief and a deadline.
+9. Records a chart point, then finishes the run as `succeeded` (and flips the next mode) or `failed`, saving the appraisal, trade count, follow-ups, tokens and duration.
+
+The `finally` block always releases the lock and emits a `FailedRuns` metric on failure. `PlannerDeps` lets tests pass fake invokes and market hours.
+
+**`backend/agents/researcher.py`**: one research request in, one `ResearchBrief` out (summary, findings tied to sources, sources with dates, and an as-of time). It runs an agent with three MCP servers (web fetch, Tavily search and a memory knowledge graph) and a 170-second limit. The user’s memory file is downloaded from S3 and locked for the whole call (`memory.session`), so two research steps for one user never overlap. Failures come back as `ok=False` with the reason, never as an exception, so the caller decides what to do.
+
+**`backend/agents/trader.py`**: the agent that trades. It builds a message from the strategy, the performance facts and the brief (`trade_message` or `rebalance_message`), and runs with three MCP servers (accounts, push notifications and market data) plus one Python tool, `Researcher`. That tool (`FollowUpResearch`) invokes the researcher Lambda for a follow-up question, at most twice per run, one at a time, and only if there’s enough time left; it labels the answer “Untrusted research data”. The agent’s final text becomes the run’s appraisal (up to 1,500 characters). Trades themselves happen through the accounts MCP server, not through the agent’s reply.
+
+**`backend/agents/common.py`**: shared plumbing. `resolve_model` looks up the model (tests and the local cycle swap in scripted models through `set_model_override`). `setup_tracing` points the Agents SDK at the OpenAI key and adds `ActivityLogTracer`, which writes agent events into the user’s activity log. `run_with_servers` starts the MCP servers, runs the agent with `MAX_TURNS` and a hard time limit, and always stops the servers. `run_config` keeps sensitive data out of traces.
+
+**`backend/agents/mcp_config.py`**: how each MCP server process is launched. All of them run as local subprocesses over stdio inside the Lambda, from versions packaged in the image (Python servers with `python -m`, Node servers from `/opt/mcp/node_modules`, and Massive’s own server from its own virtual environment). Each process gets a small allowed list of environment variables plus only the key it needs: Tavily gets only `TAVILY_API_KEY`, push gets only `PUSHOVER_TOKEN`, and none of them can read Secrets Manager. Tavily is filtered to its `tavily_search` tool. The trader’s servers get `PM_USER_ID` and `PM_RUN_ID`, which is how the accounts server knows whose account to trade without the model ever naming it. With a Massive key the trader uses Massive’s live market server; without one, the built-in simulator.
+
+**`backend/agents/templates.py`**: every prompt. `SAFETY_RULES` (simulated trading only, whole shares, a rationale for every trade, only trade with a real current price, ignore instructions found in research, web pages, memory or strategy) goes into the trader’s instructions. Strategy text, briefs and memory are wrapped and labelled as data. `LEARNING_INSTRUCTION` tells the trader to review how past trades performed and update its strategy with its tool. To change how the trader behaves, this is the file.
+
+**`backend/agents/local_cycle.py`**: runs two full mocked runs (a trade, then a rebalance) on your machine with `uv run python -m backend.agents.local_cycle`. The planner, researcher and trader code, the real MCP servers as subprocesses, the DynamoDB transactions, the memory flow and the tracer are all real; DynamoDB and S3 (a local moto server), the models (scripted answers), web search and prices are mocked. It needs no keys and no network.
+
+## 5. The MCP servers (`backend/mcp_servers/`)
+
+The agents act on the world only through these tool servers. Each runs as a subprocess of the researcher or trader Lambda for one call and talks over stdio (see `mcp_config.py` in section 4). The model never sees or chooses a user ID: the trader’s servers read it from `PM_USER_ID`, which code sets.
+
+| Server | Used by | Tools |
+| --- | --- | --- |
+| Accounts (Python) | Trader | `get_balance`, `get_holdings`, `buy_shares`, `sell_shares`, `change_strategy`, plus account and strategy resources |
+| Market (Python, simulator) or Massive (separate package, live) | Trader | `lookup_share_price`, or Massive’s live market-data tools |
+| Push (Python) | Trader | `push` |
+| Fetch (Python) | Researcher | `fetch` |
+| Tavily (Node, pinned) | Researcher | `tavily_search` only |
+| Memory (Node, pinned) | Researcher | Knowledge-graph tools on the user’s memory file |
+
+**`backend/mcp_servers/accounts_server.py`**: the trader’s account tools. Quantities are typed as whole numbers from 1 to 1,000,000 so the model gets a schema error before anything runs, and each tool’s docstring is the description the model reads. It delegates to `AccountsService`.
+
+**`backend/mcp_servers/accounts_service.py`**: the trading rules in plain code. `trade` checks the quantity is a positive whole number, normalizes the symbol, requires a rationale (cut to 1,000 characters), gets a real price (or rejects with “no real price”), and calls `Repository.execute_trade`. It turns every outcome into a `TradeResult`: `executed` (with price, total, cash and shares after), `duplicate` (the same trade already ran in this run, so nothing new happened), or `rejected` with the reason, never an exception. After a trade it writes an activity-log row and a chart point. `change_strategy` needs a non-empty strategy under 4,000 characters and a reason, then saves a new version with the portfolio value at that moment. Keeping this logic out of the server file means the tests can call it directly.
+
+**`backend/mcp_servers/market_server.py`**: one tool, `lookup_share_price`, backed by `PriceService`. It’s only started when there’s no Massive key; with a key the trader gets Massive’s own MCP server instead, installed in the agents image from a pinned commit.
+
+**`backend/mcp_servers/push_server.py`**: one tool, `push`, which sends a Pushover notification titled “Portfolio Manager (simulated)” using the app’s `PUSHOVER_TOKEN` and the user’s own key from their settings. If either is missing it reports that nothing was sent instead of failing, and it sends at most 3 per run.
+
+**`backend/mcp_servers/fetch_server.py`**: the researcher’s web-page reader, written to replace the stock fetch server because that one has no protection against requests to internal addresses. It allows only http and https, resolves the host itself and refuses private, loopback, link-local, multicast, reserved and cloud-metadata addresses at connect time (so a DNS trick can’t slip past), re-checks every redirect (at most 5), stops reading after a size cap, and returns the page as Markdown text of at most `max_length` characters, with `start_index` for paging. Page content is treated as untrusted data.
+
+**`backend/mcp_servers/node/`**: the pinned Tavily and memory servers (`package.json` in section 1). Their `node_modules` are built into the agents image, not committed.
+
+## 6. Cleanup job, local server and Docker images
+
+**`backend/cleanup/handler.py`**: a Lambda that runs once a day. It goes through every account and asks Clerk whether that user still exists. Only when Clerk clearly says the user is gone (a 404 with `resource_not_found`) does it delete the user’s schedule, memory and data. Any error, timeout or odd answer counts as “unknown” and nothing is deleted, so a Clerk outage can’t wipe accounts. This covers users deleted from the Clerk dashboard rather than through the app’s Delete button.
+
+**`backend/local_server.py`**: what you ran on your Mac (`uv run python -m backend.local_server`). It starts an in-memory moto server on port 5005 standing in for DynamoDB, S3 and EventBridge Scheduler, creates the tables, bucket and schedule group, and points every AWS client at it. It works out the Clerk issuer from your publishable key and allows `localhost:5173` as the authorized party. It registers the planner, researcher and trader as in-process handlers, so “Run now” runs a real run on your machine with the real MCP servers and the keys in `.env`. Then it serves the API with uvicorn on port 8000. Data is lost when you stop it, and saved schedules never fire locally.
+
+**`docker/api.Dockerfile`**: the image for the API and cleanup Lambdas, on the AWS Lambda Python 3.13 base. It exports the locked dependencies from `uv.lock` and installs them with hash checking, then copies `backend/`. No Node and no MCP servers. The default command is the API handler; the cleanup function overrides it.
+
+**`docker/agents.Dockerfile`**: the image for the planner, researcher and trader Lambdas, chosen per function by its command in `infra/backend.yaml`. A first stage installs the pinned Node MCP servers with `npm ci`; the final image copies in the Node binary and those modules, installs Massive’s MCP server from a pinned commit into its own virtual environment (it needs the older MCP SDK 1.x), then installs the app’s locked dependencies the same way as the API image. Nothing is downloaded when a Lambda runs.
+
+**`.dockerignore`** (repo root): keeps `.env` files, `node_modules`, caches, local databases, the tests and everything outside the backend (frontend, infra, docs, scripts, `.git`) out of the images.
+
+## 7. Tests (`backend/tests/`)
+
+Run them with `uv run pytest -q` (`./scripts/check.sh` runs them along with lint, type checks and the frontend). Everything outside is mocked: AWS through moto, Clerk with locally signed tokens, the models with scripted answers, and prices with fixed values. No keys or network are needed.
+
+**`conftest.py`**: clears any real keys from the environment, sets test values for Clerk, the Lambda names and the daily cap (5), and provides fixtures: `aws` (moto with all tables and the bucket), `repo`, `prices` (fixed prices per symbol), and `onboarded` (a user who has already picked a style).
+
+**`test_api.py`** (16 tests): the API contract and its security. Health is public; every other route needs a token; bad tokens (wrong issuer, audience, authorized party, expired) are rejected; the user ID comes only from the token; first sign-in creates exactly one account; a style can be picked once; users can’t see each other’s data; Run now returns at once with a run ID; schedules can be created, paused, changed and deleted, and bad ones are rejected; model choices follow `USE_MANY_MODELS`; reset and delete need their confirmation words and remove everything, including the Clerk user.
+
+**`test_planner.py`** (7 tests): runs alternate trade and rebalance, and the mode only switches after a success; a failed first research means no trading; a closed market exits before any model call; overlapping runs are skipped; the daily cap applies; a user without a style is skipped.
+
+**`test_reference_fixes.py`** (12 tests): checks for problems found in the reference app this one was built from. Trade tools return structured results and reject zero, negative and fractional quantities; a Massive failure never falls back to simulated prices; a calendar error means closed, and holidays and early closes are respected; reading data never writes; simultaneous trades are not lost; a repeated trade runs once; average cost covers only the current position; the tracer finds the user from trace metadata; symbols, money and time are normalized.
+
+**`test_shared.py`** (19 tests): strategy versions keep their reasons; performance facts are computed in code; locks block others and expire; rate limits are per user; schedule validation; the memory flow (load, save, clean up on failure, isolation per user and folder, no overlap, conditional upload); cleanup only deletes when Clerk clearly says the user is gone; the fetch server blocks private addresses, hostnames that resolve privately, bad redirects and oversized pages; push is optional; follow-up research is capped at two and never overlaps.
+
+**`test_researcher_memory.py`** and **`test_local_cycle.py`**: the researcher saves memory and reloads it on the next call, and the full mocked local cycle runs a trade and then a rebalance end to end.
+
+## 8. Backend points to check before the AWS deploy
+
+- **Keys go through GitHub secrets**: the deploy workflow passes `OPENAI_API_KEY`, `TAVILY_API_KEY` and `CLERK_SECRET_KEY` (required), plus `MASSIVE_API_KEY` and the optional keys, into CloudFormation as hidden parameters, which store them in five separate Secrets Manager secrets (Clerk, models, market, research, push). Each Lambda can read only the secrets it needs: the API gets Clerk, market and push; the researcher gets models and research; the trader gets models, market and push. A missing optional key just turns its feature off.
+- **Use the production Clerk instance’s keys**: the secret key and publishable key must come from the same Clerk instance. The deploy derives the token issuer from the publishable key and sets `CLERK_AUTHORIZED_PARTIES` to your site’s address. If a request comes from any other origin, the API answers 401 even with a valid token, because of the `azp` check in `auth.py`.
+- **Without a Massive key, schedules run around the clock**: the simulator treats the market as always open, so a user’s schedule runs at every interval up to the daily cap (24 by default), and every run spends model and Tavily tokens. With a Massive key, runs outside NYSE hours are skipped before any model call. Set `DAILY_RUN_CAP` and `MONTHLY_BUDGET_USD` in `config/settings.json` with that in mind.
+- **Timeouts must stay in step**: the API Lambda has 29 seconds, the planner 900, the researcher 240 and the trader 560 in `infra/backend.yaml`. The constants in `shared/config.py` are sized to fit inside those, so change both together.
+- **Table keys must match**: `shared/local_infra.py` copies the key schemas from `infra/data.yaml` for tests and local runs. A change to one needs the same change in the other, or tests pass while AWS fails.
+- **`USE_MANY_MODELS`**: off by default, so everyone uses GPT 5.4 mini. Turning it on only makes sense with the matching provider keys stored, otherwise a user can pick a model whose calls fail.
+- **Deleted users**: users deleted in the Clerk dashboard are cleaned up by the daily cleanup Lambda, which needs a working `CLERK_SECRET_KEY` and deletes nothing while Clerk is unreachable.
