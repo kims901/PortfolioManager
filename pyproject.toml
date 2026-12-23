@@ -1,0 +1,59 @@
+[project]
+name = "portfolio-manager-backend"
+version = "0.1.0"
+description = "Portfolio Manager: one AI paper-trader per user (simulated trading only)."
+requires-python = ">=3.13,<3.14"
+dependencies = [
+  "openai-agents==0.29.0",
+  "mcp==2.4.1",
+  "fastapi==0.168.4",
+  "mangum==0.22.0",
+  "boto3==1.45.7",
+  "pydantic==2.14.4",
+  "pyjwt[crypto]==2.15.1",
+  "httpx==0.29.0",
+  "exchange-calendars==4.13.4",
+  "massive==2.15.0",
+  "markdownify==1.2.2",
+]
+
+[dependency-groups]
+dev = [
+  "pytest==9.2.0",
+  "pytest-asyncio",
+  "moto[dynamodb,s3,scheduler,awslambda,secretsmanager]==5.2.7",
+  "ruff==0.17.8",
+  "mypy==2.5.0",
+  "pip-audit",
+  "respx",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+extend-exclude = ["frontend", "reference"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "ASYNC"]
+ignore = ["S101", "S311", "S603", "S607", "B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"backend/tests/**" = ["S105", "S106", "S108", "B017", "E501"]
+"backend/agents/templates.py" = ["E501"]
+"backend/shared/styles.py" = ["E501"]
+
+[tool.mypy]
+python_version = "3.13"
+packages = ["backend"]
+exclude = ["backend/tests/"]
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = false
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
