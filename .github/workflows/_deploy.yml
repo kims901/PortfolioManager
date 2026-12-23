@@ -303,8 +303,10 @@ jobs:
             echo "| Data, backend and frontend stacks | ${STACKS} |"
             echo "| Job | ${SMOKE} |"
             echo ""
-            [[ -n "$SITE_URL" ]] && echo "**Site:** ${SITE_URL}"
+            if [[ -n "$SITE_URL" ]]; then echo "**Site:** ${SITE_URL}"; fi
             echo ""
-            [[ -n "$DEPLOY_ROLE" ]] && echo "To stop using access keys, set the repository variable \`AWS_DEPLOY_ROLE_ARN\` to \`${DEPLOY_ROLE}\`, then delete the AWS key secrets."
+            if [[ -n "$DEPLOY_ROLE" ]]; then
+              echo "To stop using access keys, set the repository variable \`AWS_DEPLOY_ROLE_ARN\` to \`${DEPLOY_ROLE}\`, then delete the AWS key secrets."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
-          [[ -n "$SITE_URL" ]] && echo "Site URL: ${SITE_URL}" || true
+          if [[ -n "$SITE_URL" ]]; then echo "Site URL: ${SITE_URL}"; fi
