@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { useApi, type StyleOption } from "../api";
+import { SiteFooter } from "../components/Footer";
 import { Brand, Icon } from "../components/Icons";
 import { SimulatedBanner } from "../components/Layout";
 
@@ -61,6 +62,7 @@ export function StylePicker() {
           </button>
         </div>
       </div>
+      <SiteFooter compact />
     </div>
   );
 }

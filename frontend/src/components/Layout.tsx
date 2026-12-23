@@ -2,6 +2,7 @@ import { UserButton } from "@clerk/react";
 import { NavLink, Outlet } from "react-router-dom";
 import { usePortfolio } from "../hooks";
 import { toggleTheme } from "../theme";
+import { SiteFooter } from "./Footer";
 import { Brand, Icon } from "./Icons";
 
 export function SimulatedBanner() {
@@ -81,6 +82,7 @@ export function Layout() {
         </aside>
         <main className="main" id="main">
           <Outlet />
+          <SiteFooter compact />
         </main>
       </div>
     </>

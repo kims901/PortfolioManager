@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import agentFlow from "../assets/agent-flow.svg";
 import dashboardPreview from "../assets/dashboard-preview.svg";
 import heroPattern from "../assets/hero-pattern.svg";
+import { SiteFooter } from "../components/Footer";
 import { Brand, Icon } from "../components/Icons";
 import { SimulatedBanner } from "../components/Layout";
 
@@ -159,11 +160,7 @@ export function Landing() {
           </Link>
         </section>
       </main>
-      <footer className="public-foot">
-        <p className="disclaimer">
-          Paper trading only. The app never connects to a broker or places real orders. Nothing here is financial advice.
-        </p>
-      </footer>
+      <SiteFooter />
     </div>
   );
 }
@@ -198,7 +195,7 @@ export function Login() {
       <main className="auth-main" id="main">
         <h1>Welcome back</h1>
         <SignIn routing="path" path="/login" signUpUrl="/signup" fallbackRedirectUrl="/home" />
-        <p className="disclaimer">Simulated trading. Not financial advice.</p>
+        <SiteFooter compact />
       </main>
     </div>
   );
@@ -211,7 +208,7 @@ export function Signup() {
       <main className="auth-main" id="main">
         <h1>Create your account</h1>
         <SignUp routing="path" path="/signup" signInUrl="/login" fallbackRedirectUrl="/home" />
-        <p className="disclaimer">Simulated trading. Not financial advice.</p>
+        <SiteFooter compact />
       </main>
     </div>
   );
