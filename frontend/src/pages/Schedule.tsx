@@ -139,14 +139,41 @@ export function ScheduleForm({
   );
 }
 
+const STATUS_LABELS: Record<string, [string, string]> = {
+  succeeded: ["Succeeded", "up"],
+  running: ["Running", "accent"],
+  queued: ["Queued", "accent"],
+  failed: ["Failed", "down"],
+  research_failed: ["Research failed", "down"],
+  skipped_market_closed: ["Skipped, market closed", ""],
+  skipped_locked: ["Skipped, run in progress", ""],
+  skipped_limit: ["Skipped, daily limit", "warn"],
+  skipped_not_ready: ["Skipped, pick a style first", ""],
+};
+
+function StatusPill({ status }: { status: string }) {
+  const [label, tone] = STATUS_LABELS[status] ?? [status.replace(/_/g, " "), ""];
+  return (
+    <span className="pill" data-tone={tone || undefined}>
+      {label}
+    </span>
+  );
+}
+
+function titleCase(s: string | null | undefined): string {
+  if (!s) return "";
+  const t = s.replace(/_/g, " ");
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
 function RunRow({ run }: { run: Run }) {
   return (
     <tr>
       <td>{localTime(run.created_at)}</td>
-      <td>{run.trigger ?? ""}</td>
-      <td>{run.mode ?? ""}</td>
+      <td>{titleCase(run.trigger)}</td>
+      <td>{titleCase(run.mode)}</td>
       <td>
-        {run.status}
+        <StatusPill status={run.status} />
         {run.error ? <div className="error">{run.error}</div> : null}
       </td>
       <td>{run.trades ?? 0}</td>
@@ -199,8 +226,11 @@ export function Schedule() {
 
   return (
     <div className="page">
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <h1 className="page-title">Schedule</h1>
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">Schedule</h1>
+          <p className="page-sub">Choose when your trader runs, and review every past run.</p>
+        </div>
         <RunNowButton />
       </div>
       <div className="grid-2">
@@ -225,14 +255,32 @@ export function Schedule() {
         </section>
         <section className="card">
           <h2>Status</h2>
-          <p>
-            {s.config ? (s.config.enabled ? "On" : "Paused") : "No schedule yet. Runs happen only when you click Run now."}
-          </p>
-          <p className="muted">Next run: {s.next_run ? localTime(s.next_run) : "none"}</p>
-          <p className="muted">
-            Agent runs today: {s.runs_today} of {s.daily_cap}
-          </p>
-          <p className="dim">When the market is closed, scheduled runs are skipped unless the app is set to run anyway.</p>
+          <dl className="status-list">
+            <div>
+              <dt>Schedule</dt>
+              <dd>
+                {s.config ? (
+                  <span className="pill" data-tone={s.config.enabled ? "up" : undefined}>
+                    {s.config.enabled ? "On" : "Paused"}
+                  </span>
+                ) : (
+                  "Not set"
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt>Next run</dt>
+              <dd>{s.next_run ? localTime(s.next_run) : "none"}</dd>
+            </div>
+            <div>
+              <dt>Agent runs today</dt>
+              <dd>
+                {s.runs_today} of {s.daily_cap}
+              </dd>
+            </div>
+          </dl>
+          {!s.config && <p className="muted">No schedule yet. Runs happen only when you click Run now.</p>}
+          <p className="dim" style={{ marginTop: 16 }}>When the market is closed, scheduled runs are skipped unless the app is set to run anyway.</p>
         </section>
       </div>
       <section className="card">
@@ -240,7 +288,7 @@ export function Schedule() {
         {runs.isPending ? (
           <p role="status">Loading…</p>
         ) : runs.data && runs.data.length > 0 ? (
-          <div style={{ overflowX: "auto" }}>
+          <div className="table-wrap">
             <table className="runs">
               <thead>
                 <tr>

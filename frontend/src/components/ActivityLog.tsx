@@ -1,4 +1,5 @@
-// Color-coded activity log, ported from the reference log.ts.
+// Color-coded activity log, ported from the reference log.ts. Colors come from the
+// theme by event type, so they stay readable in light and dark mode.
 
 import { useEffect, useRef } from "react";
 import type { LogRow } from "../api";
@@ -17,8 +18,8 @@ export function ActivityLog({ rows }: { rows: LogRow[] }) {
         rows.map((row, i) => (
           <div className="log-row" key={`${row.datetime}-${i}`}>
             <span className="log-time">{clockTime(row.datetime)}</span>
-            <span className="log-type" style={{ color: row.color }}>
-              {row.type}
+            <span className="log-type" data-type={row.type}>
+              {row.type.replace("_", " ")}
             </span>
             <span className="log-text" title={row.message}>
               {row.message}

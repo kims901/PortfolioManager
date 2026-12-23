@@ -81,7 +81,12 @@ export function Settings() {
 
   return (
     <div className="page">
-      <h1 className="page-title">Settings</h1>
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">Settings</h1>
+          <p className="page-sub">Notifications, model choice and your account.</p>
+        </div>
+      </div>
       <div className="grid-2">
         <section className="card">
           <h2>Notifications</h2>

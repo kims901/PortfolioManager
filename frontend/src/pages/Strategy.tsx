@@ -13,9 +13,19 @@ export function Strategy() {
     );
   return (
     <div className="page">
-      <h1 className="page-title">Strategy</h1>
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">Strategy</h1>
+          <p className="page-sub">Your trader writes and updates its own strategy from how its trades perform.</p>
+        </div>
+      </div>
       <section className="card">
-        <h2>Current strategy (v{data.version})</h2>
+        <div className="card-head">
+          <h2>Current strategy</h2>
+          <span className="pill" data-tone="accent">
+            v{data.version}
+          </span>
+        </div>
         <p className="panel-text">{data.current || "No strategy yet"}</p>
       </section>
       <section className="card">
@@ -27,10 +37,12 @@ export function Strategy() {
             {data.history.map((v) => (
               <li key={v.version}>
                 <div className="row">
-                  <strong>v{v.version}</strong>
+                  <span className="timeline-version">Version {v.version}</span>
+                  <span className="pill" data-tone={v.source === "user" ? undefined : "accent"}>
+                    {v.source === "user" ? "Starting style" : "Changed by the trader"}
+                  </span>
                   <span className="muted">{localTime(v.created_at)}</span>
-                  <span className="dim">{v.source === "user" ? "Starting style" : "Changed by the trader"}</span>
-                  {v.portfolio_value !== null && <span className="dim">Value then: {money(v.portfolio_value)}</span>}
+                  {v.portfolio_value !== null && <span className="muted">Value then: {money(v.portfolio_value)}</span>}
                 </div>
                 <p>
                   <strong>Reason:</strong> {v.reason}

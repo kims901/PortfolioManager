@@ -1,7 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useApi, type StyleOption } from "../api";
+import { Brand, Icon } from "../components/Icons";
 import { SimulatedBanner } from "../components/Layout";
+
+const STYLE_ICONS: Record<string, (s?: number) => ReactNode> = {
+  patience: Icon.layers,
+  bold: Icon.globe,
+  systematic: Icon.grid,
+  crypto: Icon.coin,
+};
 
 export function StylePicker() {
   const api = useApi();
@@ -14,11 +22,16 @@ export function StylePicker() {
   });
 
   return (
-    <>
+    <div className="public">
       <SimulatedBanner />
-      <div className="landing">
+      <header className="public-top">
+        <span className="brand-block">
+          <Brand />
+        </span>
+      </header>
+      <div className="landing landing-narrow">
         <h1>Pick a starting style</h1>
-        <p className="muted">
+        <p className="lead" style={{ fontSize: 16 }}>
           Your AI trader starts with $10,000 of simulated money and this style. After today, only the trader changes its
           strategy, based on how its trades actually perform. You can reset the account later to pick again.
         </p>
@@ -26,6 +39,8 @@ export function StylePicker() {
         <div className="style-grid" role="group" aria-label="Starting styles">
           {styles.data?.map((s) => (
             <button key={s.id} className="style-option" aria-pressed={choice === s.id} onClick={() => setChoice(s.id)}>
+              <span className="style-check" aria-hidden="true" />
+              <span className="style-icon">{(STYLE_ICONS[s.id] ?? Icon.trend)(20)}</span>
               <strong>{s.label}</strong>
               <span className="muted">{s.summary}</span>
             </button>
@@ -37,11 +52,15 @@ export function StylePicker() {
           </p>
         )}
         <div className="row">
-          <button className="btn btn-primary" disabled={!choice || save.isPending} onClick={() => choice && save.mutate(choice)}>
+          <button
+            className="btn btn-primary btn-lg"
+            disabled={!choice || save.isPending}
+            onClick={() => choice && save.mutate(choice)}
+          >
             {save.isPending ? "Saving…" : "Start trading (simulated)"}
           </button>
         </div>
       </div>
-    </>
+    </div>
   );
 }

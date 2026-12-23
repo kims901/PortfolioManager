@@ -38,7 +38,7 @@ export function Heatmap({ holdings }: { holdings: Holding[] }) {
   }
   const total = holdings.reduce((s, h) => s + (h.market_value ?? 0), 0);
   return (
-    <ul className="heatmap" aria-label="Holdings by value" style={{ listStyle: "none", margin: 0 }}>
+    <ul className="heatmap" aria-label="Holdings by value" style={{ listStyle: "none" }}>
       {holdings.map((h) => {
         const share = total > 0 ? (h.market_value ?? 0) / total : 1 / holdings.length;
         const pnl = h.unrealized_pnl ?? 0;
@@ -53,8 +53,16 @@ export function Heatmap({ holdings }: { holdings: Holding[] }) {
           >
             <span className="heatmap-ticker">{h.symbol}</span>
             <span className="heatmap-value">
-              {h.market_value !== null ? formatMoney(h.market_value) : "no price"}
-              <span className="sr-only">, {pnl >= 0 ? "profit" : "loss"} of {Math.abs(pnl).toFixed(2)} dollars</span>
+              <span>
+                {h.market_value !== null ? formatMoney(h.market_value) : "no price"}
+                <span className="sr-only">, {pnl >= 0 ? "profit" : "loss"} of {Math.abs(pnl).toFixed(2)} dollars</span>
+              </span>
+              {h.cost > 0 && (
+                <span className="heatmap-pnl" aria-hidden="true">
+                  {pnl >= 0 ? "+" : ""}
+                  {((pnl / h.cost) * 100).toFixed(1)}%
+                </span>
+              )}
             </span>
           </li>
         );

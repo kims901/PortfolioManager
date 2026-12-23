@@ -2,10 +2,12 @@ import { UserButton } from "@clerk/react";
 import { NavLink, Outlet } from "react-router-dom";
 import { usePortfolio } from "../hooks";
 import { toggleTheme } from "../theme";
+import { Brand, Icon } from "./Icons";
 
 export function SimulatedBanner() {
   return (
     <div className="sim-banner" role="note">
+      {Icon.info(15)}
       Simulated paper trading with fake money. Nothing here is financial advice, and no real orders are placed.
     </div>
   );
@@ -48,15 +50,26 @@ export function Layout() {
       <SimulatedBanner />
       <div className="shell">
         <aside className="sidebar">
-          <div className="brand-block">
-            <span className="brand">Portfolio Manager</span>
-            <span className="brand-sub">Simulated AI trader</span>
-          </div>
+          <NavLink className="brand-block" to="/home" aria-label="Portfolio Manager, dashboard">
+            <Brand />
+          </NavLink>
           <nav className="nav" aria-label="Main">
-            <NavLink to="/home">Dashboard</NavLink>
-            <NavLink to="/strategy">Strategy</NavLink>
-            <NavLink to="/schedule">Schedule</NavLink>
-            <NavLink to="/settings">Settings</NavLink>
+            <NavLink to="/home">
+              {Icon.dashboard()}
+              Dashboard
+            </NavLink>
+            <NavLink to="/strategy">
+              {Icon.strategy()}
+              Strategy
+            </NavLink>
+            <NavLink to="/schedule">
+              {Icon.schedule()}
+              Schedule
+            </NavLink>
+            <NavLink to="/settings">
+              {Icon.settings()}
+              Settings
+            </NavLink>
           </nav>
           <MarketBadge />
           <div className="sidebar-spacer" />
