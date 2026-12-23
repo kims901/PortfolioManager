@@ -103,7 +103,9 @@ def test_overlapping_runs_are_skipped(repo, prices, onboarded, planner_model):
 
 def test_daily_cap_on_agent_runs(repo, prices, onboarded, planner_model):
     cap = get_settings().daily_run_cap
-    statuses = [run_planner(PlannerEvent(user_id=onboarded), _deps(repo, FakeLambdas()))["status"] for _ in range(cap + 1)]
+    statuses = [
+        run_planner(PlannerEvent(user_id=onboarded), _deps(repo, FakeLambdas()))["status"] for _ in range(cap + 1)
+    ]
     assert statuses[:cap] == ["succeeded"] * cap
     assert statuses[cap] == "skipped_limit"
 

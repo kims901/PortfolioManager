@@ -5,8 +5,16 @@ from __future__ import annotations
 import os
 
 # Set before any backend module reads settings.
-for key in ("OPENAI_API_KEY", "TAVILY_API_KEY", "MASSIVE_API_KEY", "PUSHOVER_TOKEN", "CLERK_SECRET_KEY",
-            "SECRET_ARNS", "AWS_ENDPOINT_URL", "AWS_PROFILE"):
+for key in (
+    "OPENAI_API_KEY",
+    "TAVILY_API_KEY",
+    "MASSIVE_API_KEY",
+    "PUSHOVER_TOKEN",
+    "CLERK_SECRET_KEY",
+    "SECRET_ARNS",
+    "AWS_ENDPOINT_URL",
+    "AWS_PROFILE",
+):
     os.environ.pop(key, None)
 os.environ.update(
     {

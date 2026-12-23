@@ -63,13 +63,34 @@ def scripted_models() -> dict[str, Any]:
         [
             # Run 1: trade
             [function_call("lookup_share_price", {"symbol": "AAPL"}, call_id="c1")],
-            [function_call("buy_shares", {"symbol": "AAPL", "quantity": 5, "rationale": "Steady growth at a fair price."}, call_id="c2")],
+            [
+                function_call(
+                    "buy_shares",
+                    {"symbol": "AAPL", "quantity": 5, "rationale": "Steady growth at a fair price."},
+                    call_id="c2",
+                )
+            ],
             [function_call("push", {"message": "Bought 5 AAPL."}, call_id="c3")],
             [assistant_message("Bought 5 AAPL as a first value position. Cash remains high. Outlook steady.")],
             # Run 2: rebalance, with one follow-up research question and a strategy change
             [function_call("Researcher", {"request": "Any news on AAPL this week?"}, call_id="c4")],
-            [function_call("sell_shares", {"symbol": "AAPL", "quantity": 2, "rationale": "Trim to manage concentration."}, call_id="c5")],
-            [function_call("change_strategy", {"strategy": "Value investing with position limits of 20%.", "reason": "One holding was too large."}, call_id="c6")],
+            [
+                function_call(
+                    "sell_shares",
+                    {"symbol": "AAPL", "quantity": 2, "rationale": "Trim to manage concentration."},
+                    call_id="c5",
+                )
+            ],
+            [
+                function_call(
+                    "change_strategy",
+                    {
+                        "strategy": "Value investing with position limits of 20%.",
+                        "reason": "One holding was too large.",
+                    },
+                    call_id="c6",
+                )
+            ],
             [assistant_message("Trimmed AAPL to reduce concentration and added a position limit to the strategy.")],
         ]
     )
@@ -122,7 +143,9 @@ def run_cycles(runs: int = 2, user_id: str = "user_local_demo") -> list[dict[str
 
         def researcher_handler(event: dict[str, Any]) -> dict[str, Any]:
             req = ResearchRequest.model_validate(event)
-            resp = asyncio.run(researcher.research(req, repo, MemoryStore(repo), server_factory=mock_researcher_servers))
+            resp = asyncio.run(
+                researcher.research(req, repo, MemoryStore(repo), server_factory=mock_researcher_servers)
+            )
             return resp.model_dump(mode="json")
 
         def trader_handler(event: dict[str, Any]) -> dict[str, Any]:
@@ -141,8 +164,16 @@ def run_cycles(runs: int = 2, user_id: str = "user_local_demo") -> list[dict[str
         for _ in range(runs):
             out = run_planner(PlannerEvent(user_id=user_id, trigger="local"), PlannerDeps(repo=repo, settings=settings))
             run = repo.get_run(user_id, out["run_id"]) or {}
-            results.append({"status": out["status"], "mode": run.get("mode"), "appraisal": run.get("appraisal"),
-                            "trades": run.get("trades"), "followups": run.get("followups"), "error": run.get("error")})
+            results.append(
+                {
+                    "status": out["status"],
+                    "mode": run.get("mode"),
+                    "appraisal": run.get("appraisal"),
+                    "trades": run.get("trades"),
+                    "followups": run.get("followups"),
+                    "error": run.get("error"),
+                }
+            )
 
         account = repo.get_account(user_id)
         memory_saved = boto3.client("s3").head_object(Bucket=settings.memory_bucket, Key=memory_key(user_id))
@@ -151,12 +182,16 @@ def run_cycles(runs: int = 2, user_id: str = "user_local_demo") -> list[dict[str
             "next_mode": account["next_mode"],
             "cash": str(account["balance"]),
             "holdings": {k: int(v["quantity"]) for k, v in account["holdings"].items()},
-            "trades": [f"{t['side']} {t['quantity']} {t['symbol']}: {t['rationale']}" for t in repo.list_trades(user_id)],
-            "strategy_versions": [{"version": int(s["version"]), "reason": s["reason"]} for s in repo.strategy_history(user_id)],
+            "trades": [
+                f"{t['side']} {t['quantity']} {t['symbol']}: {t['rationale']}" for t in repo.list_trades(user_id)
+            ],
+            "strategy_versions": [
+                {"version": int(s["version"]), "reason": s["reason"]} for s in repo.strategy_history(user_id)
+            ],
             "memory_saved_bytes": int(memory_saved["ContentLength"]),
             "activity_log_lines": len(repo.read_logs(user_id, 200)),
         }
-        for role, model in models.items():
+        for model in models.values():
             model.assert_complete()
         return [summary]
     finally:

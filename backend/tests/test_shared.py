@@ -215,8 +215,14 @@ def test_clerk_status_is_only_gone_when_clerk_says_so():
     clerk = ClerkClient(
         secret_key="sk_test_x",
         http=_FakeClerkHttp(
-            {"user_a": ok, "user_b": gone, "user_c": httpx.Response(500), "user_d": httpx.ConnectError("x"),
-             "user_e": weird_404, "user_f": httpx.Response(429)}
+            {
+                "user_a": ok,
+                "user_b": gone,
+                "user_c": httpx.Response(500),
+                "user_d": httpx.ConnectError("x"),
+                "user_e": weird_404,
+                "user_f": httpx.Response(429),
+            }
         ),
     )
     assert clerk.user_status("user_a") is UserStatus.EXISTS
@@ -232,8 +238,11 @@ def test_cleanup_deletes_nothing_on_clerk_errors(repo):
     for u in ("user_a", "user_b", "user_c"):
         repo.ensure_account(u)
     clerk = mock.Mock()
-    clerk.user_status.side_effect = lambda u: {"user_a": UserStatus.UNKNOWN, "user_b": UserStatus.GONE,
-                                               "user_c": UserStatus.EXISTS}[u]
+    clerk.user_status.side_effect = lambda u: {
+        "user_a": UserStatus.UNKNOWN,
+        "user_b": UserStatus.GONE,
+        "user_c": UserStatus.EXISTS,
+    }[u]
     schedules, memory = mock.Mock(), mock.Mock()
     result = cleanup(repo, clerk, schedules, memory)
     assert result == {"checked": 3, "deleted": 1, "unknown": 1}
@@ -320,8 +329,14 @@ async def test_followup_research_max_two_and_never_overlapping():
         brief = ResearchBrief(summary=f"About {payload['request']}", as_of="now")
         return {"ok": True, "brief": brief.model_dump()}
 
-    req = TraderRequest(user_id="user_a", run_id="r-1", mode="trade", model="gpt-5.4-mini",
-                        brief=ResearchBrief(summary="s", as_of="now"), deadline_epoch=_time.time() + 900)
+    req = TraderRequest(
+        user_id="user_a",
+        run_id="r-1",
+        mode="trade",
+        model="gpt-5.4-mini",
+        brief=ResearchBrief(summary="s", as_of="now"),
+        deadline_epoch=_time.time() + 900,
+    )
     follow = FollowUpResearch(req, invoke=fake_invoke)
     answers = await asyncio.gather(*[follow.ask(f"q{i}") for i in range(4)])
     assert sum("Untrusted research data" in a for a in answers) == 2

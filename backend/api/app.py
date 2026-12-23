@@ -158,9 +158,7 @@ def portfolio(
         "portfolio_value": _num(value),
         "pnl": _num(money(value - start)),
         "total_return_pct": _num(((value - start) / start * 100).quantize(Decimal("0.01"))),
-        "holdings": [
-            {k: (_num(v) if isinstance(v, Decimal) else v) for k, v in h.items()} for h in valued["holdings"]
-        ],
+        "holdings": [{k: (_num(v) if isinstance(v, Decimal) else v) for k, v in h.items()} for h in valued["holdings"]],
         "prices_unavailable": valued["prices_unavailable"],
         "time_series": [{"t": p["ts"], "value": _num(p["value"])} for p in repo.value_history(user.user_id)],
         "strategy": account.get("strategy") or "",
@@ -230,8 +228,11 @@ def strategy(user: Principal = Depends(current_user), repo: Repository = Depends
         }
         for s in repo.strategy_history(user.user_id)
     ]
-    return {"current": account.get("strategy") or "", "version": int(account.get("strategy_version") or 0),
-            "history": list(reversed(history))}
+    return {
+        "current": account.get("strategy") or "",
+        "version": int(account.get("strategy_version") or 0),
+        "history": list(reversed(history)),
+    }
 
 
 # ----------------------------------------------------------------------------- runs
@@ -264,11 +265,28 @@ def run_now(
 
 
 def _run_view(run: dict[str, Any]) -> dict[str, Any]:
-    keys = ("run_id", "status", "mode", "trigger", "model", "created_at", "started_at", "finished_at", "focus",
-            "brief", "appraisal", "error", "trades", "followups", "tokens", "duration_s")
+    keys = (
+        "run_id",
+        "status",
+        "mode",
+        "trigger",
+        "model",
+        "created_at",
+        "started_at",
+        "finished_at",
+        "focus",
+        "brief",
+        "appraisal",
+        "error",
+        "trades",
+        "followups",
+        "tokens",
+        "duration_s",
+    )
     out = {k: run.get(k) for k in keys}
     for k in ("trades", "followups", "tokens"):
-        out[k] = int(out[k]) if out[k] is not None else None
+        value = out[k]
+        out[k] = int(str(value)) if value is not None else None
     out["duration_s"] = _num(out["duration_s"])
     return out
 

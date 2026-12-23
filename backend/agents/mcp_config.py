@@ -102,7 +102,9 @@ def trader_servers(user_id: str, run_id: str) -> list[MCPServerStdio]:
     )
     if massive_key:
         market = MCPServerStdio(
-            MCPServerStdioParams(command=MASSIVE_BIN, args=[], env={"MASSIVE_API_KEY": massive_key, "PATH": "/usr/bin:/bin"}),
+            MCPServerStdioParams(
+                command=MASSIVE_BIN, args=[], env={"MASSIVE_API_KEY": massive_key, "PATH": "/usr/bin:/bin"}
+            ),
             name="massive",
             client_session_timeout_seconds=MCP_SESSION_TIMEOUT_S,
             cache_tools_list=True,

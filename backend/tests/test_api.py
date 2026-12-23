@@ -214,8 +214,11 @@ def test_schedule_create_pause_change_delete(client):
     assert s["ScheduleExpressionTimezone"] == "America/New_York"
     assert json.loads(s["Target"]["Input"]) == {"user_id": "user_alice", "trigger": "schedule"}
 
-    client.put("/api/schedule", json={"enabled": False, "kind": "cron", "cron": "0 10-15 ? * MON-FRI *",
-                                      "timezone": "Europe/London"}, headers=auth())
+    client.put(
+        "/api/schedule",
+        json={"enabled": False, "kind": "cron", "cron": "0 10-15 ? * MON-FRI *", "timezone": "Europe/London"},
+        headers=auth(),
+    )
     s = sched.get_schedule(Name=schedule_name("user_alice"), GroupName=group)
     assert s["State"] == "DISABLED" and s["ScheduleExpression"] == "cron(0 10-15 ? * MON-FRI *)"
 
