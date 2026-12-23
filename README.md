@@ -26,8 +26,8 @@ how its trades actually performed.
 | DeepSeek, Google, xAI, OpenRouter (optional) | Other models, when `USE_MANY_MODELS` is true | Each provider's console |
 
 In Clerk, turn on **email verification** and **password** sign-in (Configure > User &
-authentication). The deploy workflow creates the JWT template the API needs; you do not create
-it by hand.
+authentication). The API also needs a Clerk JWT template. The deploy workflow creates it in AWS
+deployments; for local runs you create it once with the command under **Set up Clerk once** below.
 
 ## Local setup
 
@@ -57,6 +57,18 @@ uv sync
 npm ci --prefix frontend
 npm ci --omit=dev --prefix backend/mcp_servers/node
 ```
+
+### Set up Clerk once
+
+Sign-in only works after your Clerk instance has the JWT template the API checks. Fill in
+`CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` in `.env` first, then run this once (it is safe
+to run again; it updates the template if it already exists):
+
+```bash
+uv run --env-file .env python scripts/configure_clerk.py --template portfolio-manager --audience portfolio-manager-api
+```
+
+Without it, you can sign in but the dashboard can't load any data.
 
 ### Run it
 
@@ -150,7 +162,7 @@ budget alert, and `DAILY_RUN_CAP` to bound model spend per user.
 | "This change would replace or delete stored data" | The deploy stopped to protect a table, the memory bucket or a secret. Change the template so it updates in place, or run the deploy by hand with the confirmation text if you really mean it |
 | Lambda reports image or architecture errors | `LambdaArchitecture` in `infra/backend.yaml` decides the image platform; both must match |
 | "ReservedConcurrentExecutions" errors | Leave `AGENT_RESERVED_CONCURRENCY` at 0 on new AWS accounts |
-| Sign-in works but every API call returns 401 | The Clerk JWT template exists (the deploy creates it), the site URL is in the API's allowed origins (the deploy sets it), and the frontend was built with the same Clerk instance as `CLERK_SECRET_KEY` |
+| Sign-in works but every API call returns 401 | The Clerk JWT template exists (the deploy creates it; locally, run the command under **Set up Clerk once**), the site URL is in the API's allowed origins (the deploy sets it), and the frontend was built with the same Clerk instance as `CLERK_SECRET_KEY` |
 | Runs say "skipped_market_closed" | Expected outside NYSE hours with live prices. Set `RUN_EVEN_WHEN_MARKET_IS_CLOSED` to true to run anyway |
 | Runs say "research_failed" | Check the Tavily key and quota. No trades happen when the first research fails, by design |
 | A schedule never runs | Check the dead-letter queue alarm and the planner's CloudWatch logs |
