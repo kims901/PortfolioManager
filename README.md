@@ -11,6 +11,7 @@ how its trades actually performed.
 - Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Deployment details: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
 - What changed from the reference app, and why: [docs/DECISIONS.md](docs/DECISIONS.md)
+- Frontend code guide, file by file: [docs/FRONTEND_CODE_GUIDE.md](docs/FRONTEND_CODE_GUIDE.md)
 - Rules for contributors and AI tools: [CLAUDE.md](CLAUDE.md)
 
 ## Accounts and keys you need
