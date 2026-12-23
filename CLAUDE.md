@@ -24,7 +24,7 @@ Scheduler, all defined in CloudFormation and deployed by GitHub Actions to us-ea
 | `docker/` | Lambda images: `api.Dockerfile`, `agents.Dockerfile` |
 | `scripts/` | `deploy.py`, `configure_clerk.py`, `smoke_test.py`, `teardown.sh`, `check.sh` |
 | `config/settings.json` | Non-secret settings passed to CloudFormation (mirrored in `.env` locally) |
-| `docs/` | `ARCHITECTURE.md`, `DEPLOYMENT.md`, `DECISIONS.md`, `FRONTEND_CODE_GUIDE.md`, `BACKEND_CODE_GUIDE.md`, `AWS_DEPLOY_GUIDE.md` |
+| `docs/` | `ARCHITECTURE.md`, `DEPLOYMENT.md`, `DECISIONS.md`, `FRONTEND_CODE_GUIDE.md`, `BACKEND_CODE_GUIDE.md`, `AWS_DEPLOY_GUIDE.md`, `DOCKER_GUIDE.md` |
 
 ## Commands
 
