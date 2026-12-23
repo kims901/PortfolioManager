@@ -27,6 +27,8 @@ export interface Portfolio {
   style: string | null;
   model: string;
   model_label: string;
+  researcher_model: string;
+  researcher_model_label: string;
   cash: number;
   portfolio_value: number;
   pnl: number;
@@ -124,6 +126,7 @@ export interface Run {
   mode: string | null;
   trigger: string | null;
   model: string | null;
+  researcher_model?: string | null;
   created_at: string | null;
   started_at: string | null;
   finished_at: string | null;
@@ -139,7 +142,8 @@ export interface Run {
 
 export interface UserSettings {
   use_many_models: boolean;
-  model: string;
+  trader_model: string;
+  researcher_model: string;
   models: { id: string; label: string }[];
   pushover_configured: boolean;
   push_available: boolean;

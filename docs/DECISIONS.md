@@ -18,6 +18,7 @@
 | The trader saw only its account JSON | Code-calculated facts before each run: realized and unrealized profit per position, win rate, total return, return since the last strategy change, past rationales | Gives the trader facts to learn from instead of asking an LLM to do arithmetic |
 | The trader called the researcher freely | Initial research is chosen by the Planner and done before the Trader starts; the Trader may ask at most 2 follow-ups, one at a time | Bounded cost and time; fits Lambda's 15 minutes |
 | Dark dashboard with yellow accents (reference `styles.css`) | A light, professional look by default with a matching dark theme: blue accent, KPI tiles, allocation, a holdings table, and original SVG illustrations on the landing and sign-in pages | Requested by the owner after reviewing screenshots. The dark theme is still one click away |
+| One model per trader, used by the trader and its researcher | Separate trader and researcher model settings (`trader_model`, `researcher_model`); an older account with only `model` uses it for both | Requested by the owner, so a cheaper model can do research while a stronger one makes the trading decisions, or the reverse |
 | No Planner | A Planner Lambda: code for hours, locks, limits, mode, ordering and status; one LLM call for the research focus | Use plain code wherever an LLM is not needed |
 
 ## Problems in the reference that were fixed (each has a test in `backend/tests/test_reference_fixes.py`)

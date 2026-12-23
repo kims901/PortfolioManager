@@ -334,6 +334,7 @@ async def test_followup_research_max_two_and_never_overlapping():
         run_id="r-1",
         mode="trade",
         model="gpt-5.4-mini",
+        researcher_model="gpt-5.4-mini",
         brief=ResearchBrief(summary="s", as_of="now"),
         deadline_epoch=_time.time() + 900,
     )

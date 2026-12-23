@@ -196,13 +196,13 @@ export function Home() {
         </div>
         <div className="stat">
           <div className="stat-top">
-            <span className="label">Model</span>
+            <span className="label">Trader model</span>
             <span className="stat-icon">{Icon.cpu(16)}</span>
           </div>
           <span className="stat-value" style={{ fontSize: 18 }}>
             {p.model_label}
           </span>
-          <span className="stat-foot">Researcher and trader</span>
+          <span className="stat-foot">Researcher: {p.researcher_model_label}</span>
         </div>
       </section>
 

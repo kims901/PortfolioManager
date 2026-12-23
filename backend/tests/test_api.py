@@ -248,9 +248,32 @@ def test_model_choice_only_when_many_models_enabled(client):
     onboard(client)
     s = client.get("/api/settings", headers=auth()).json()
     assert s["use_many_models"] is False and [m["id"] for m in s["models"]] == ["gpt-5.4-mini"]
-    assert client.put("/api/settings", json={"model": "gpt-5.5"}, headers=auth()).status_code == 400
+    assert s["trader_model"] == "gpt-5.4-mini" and s["researcher_model"] == "gpt-5.4-mini"
+    assert client.put("/api/settings", json={"trader_model": "gpt-5.5"}, headers=auth()).status_code == 400
+    assert client.put("/api/settings", json={"researcher_model": "gpt-5.5"}, headers=auth()).status_code == 400
     assert client.put("/api/settings", json={"pushover_user_key": "abc123"}, headers=auth()).status_code == 200
     assert client.get("/api/settings", headers=auth()).json()["pushover_configured"] is True
+
+
+def test_trader_and_researcher_models_are_set_separately(client, repo, monkeypatch):
+    from backend.shared.config import user_models
+
+    monkeypatch.setenv("USE_MANY_MODELS", "true")
+    get_settings.cache_clear()
+    try:
+        onboard(client)
+        body = {"trader_model": "gpt-5.5", "researcher_model": "grok-4.3"}
+        assert client.put("/api/settings", json=body, headers=auth()).status_code == 200
+        s = client.get("/api/settings", headers=auth()).json()
+        assert (s["trader_model"], s["researcher_model"]) == ("gpt-5.5", "grok-4.3")
+        p = client.get("/api/portfolio", headers=auth()).json()
+        assert (p["model"], p["researcher_model"]) == ("gpt-5.5", "grok-4.3")
+        assert client.put("/api/settings", json={"researcher_model": "not-a-model"}, headers=auth()).status_code == 400
+        # An older account with only the single "model" field uses it for both roles.
+        assert user_models({"model": "gpt-5.5"}, get_settings()) == ("gpt-5.5", "gpt-5.5")
+    finally:
+        monkeypatch.delenv("USE_MANY_MODELS")
+        get_settings.cache_clear()
 
 
 def test_reset_needs_confirmation_and_clears_everything(client, repo, prices):

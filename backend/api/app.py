@@ -25,7 +25,7 @@ from backend.api.deps import (
 )
 from backend.shared.auth import Principal
 from backend.shared.clerk import ClerkClient
-from backend.shared.config import DEFAULT_MODEL, INITIAL_BALANCE, MODEL_LABELS, Settings
+from backend.shared.config import INITIAL_BALANCE, MODEL_LABELS, Settings, user_models
 from backend.shared.db import AccountMissing, Repository, new_id
 from backend.shared.invoke import invoke_async
 from backend.shared.limits import LimitExceeded, Locks, RateLimiter
@@ -145,15 +145,15 @@ def portfolio(
     valued = value_holdings(account, prices)
     value = Decimal(valued["portfolio_value"])
     start = Decimal(INITIAL_BALANCE)
-    model = account.get("model") or DEFAULT_MODEL
-    if model not in settings.allowed_models:
-        model = DEFAULT_MODEL
+    model, researcher_model = user_models(account, settings)
     simulator = prices.source == "simulator"
     return {
         "onboarded": bool(account.get("onboarded")),
         "style": account.get("style"),
         "model": model,
         "model_label": MODEL_LABELS.get(model, model),
+        "researcher_model": researcher_model,
+        "researcher_model_label": MODEL_LABELS.get(researcher_model, researcher_model),
         "cash": _num(valued["cash"]),
         "portfolio_value": _num(value),
         "pnl": _num(money(value - start)),
@@ -271,6 +271,7 @@ def _run_view(run: dict[str, Any]) -> dict[str, Any]:
         "mode",
         "trigger",
         "model",
+        "researcher_model",
         "created_at",
         "started_at",
         "finished_at",
@@ -371,10 +372,11 @@ def get_user_settings(
     from backend.shared.secrets import get_secret
 
     account = repo.get_account(user.user_id)
-    model = account.get("model") or DEFAULT_MODEL
+    trader_model, researcher_model = user_models(account, settings)
     return {
         "use_many_models": settings.use_many_models,
-        "model": model if model in settings.allowed_models else DEFAULT_MODEL,
+        "trader_model": trader_model,
+        "researcher_model": researcher_model,
         "models": [{"id": m, "label": MODEL_LABELS.get(m, m)} for m in settings.allowed_models],
         "pushover_configured": bool(account.get("pushover_user_key")),
         "push_available": bool(get_secret("PUSHOVER_TOKEN")),
@@ -382,7 +384,8 @@ def get_user_settings(
 
 
 class SettingsBody(BaseModel):
-    model: str | None = None
+    trader_model: str | None = None
+    researcher_model: str | None = None
     pushover_user_key: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9]*$")
 
 
@@ -396,10 +399,12 @@ def put_user_settings(
 ) -> dict[str, Any]:
     limiter.check(user.user_id, "settings_change")
     fields: dict[str, Any] = {}
-    if body.model is not None:
-        if not settings.use_many_models or body.model not in settings.allowed_models:
-            raise HTTPException(status_code=400, detail="That model is not available")
-        fields["model"] = body.model
+    for role in ("trader_model", "researcher_model"):
+        chosen = getattr(body, role)
+        if chosen is not None:
+            if not settings.use_many_models or chosen not in settings.allowed_models:
+                raise HTTPException(status_code=400, detail="That model is not available")
+            fields[role] = chosen
     if body.pushover_user_key is not None:
         fields["pushover_user_key"] = body.pushover_user_key
     if fields:

@@ -11,6 +11,7 @@ import os
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 DEFAULT_MODEL = "gpt-5.4-mini"
 PLANNER_MODEL = "gpt-5.4-mini"
@@ -107,6 +108,21 @@ class Settings:
     @property
     def allowed_models(self) -> list[str]:
         return SELECTABLE_MODELS if self.use_many_models else [DEFAULT_MODEL]
+
+
+def user_models(account: dict[str, Any], settings: Settings) -> tuple[str, str]:
+    """Return (trader_model, researcher_model) for an account.
+
+    Each role has its own setting. An older account may only have the single "model"
+    field, which then applies to both roles. Anything not allowed falls back to the default.
+    """
+    legacy = account.get("model")
+
+    def pick(value: Any) -> str:
+        chosen = value or legacy or DEFAULT_MODEL
+        return chosen if chosen in settings.allowed_models else DEFAULT_MODEL
+
+    return pick(account.get("trader_model")), pick(account.get("researcher_model"))
 
 
 @lru_cache(maxsize=1)

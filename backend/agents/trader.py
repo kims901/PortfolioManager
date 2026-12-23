@@ -59,7 +59,7 @@ class FollowUpResearch:
                 user_id=self.req.user_id,
                 run_id=self.req.run_id,
                 request=request[:2000],
-                model=self.req.model,
+                model=self.req.researcher_model,
                 purpose="followup",
             ).model_dump()
             try:

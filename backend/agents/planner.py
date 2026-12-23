@@ -19,13 +19,13 @@ from agents import Agent, ModelSettings, Runner
 from backend.agents.common import resolve_model, run_config, setup_tracing
 from backend.agents.templates import planner_instructions, planner_message
 from backend.shared.config import (
-    DEFAULT_MODEL,
     PLANNER_FOCUS_TIMEOUT_S,
     PLANNER_MODEL,
     RESEARCHER_LAMBDA_TIMEOUT_S,
     TRADER_LAMBDA_TIMEOUT_S,
     Settings,
     get_settings,
+    user_models,
 )
 from backend.shared.db import Repository, new_id
 from backend.shared.invoke import invoke_sync
@@ -132,9 +132,7 @@ def run_planner(event: PlannerEvent, deps: PlannerDeps) -> dict[str, Any]:
 
     status = "failed"
     mode: Mode = "rebalance" if account.get("next_mode") == "rebalance" else "trade"
-    model = account.get("model") or DEFAULT_MODEL
-    if model not in settings.allowed_models:
-        model = DEFAULT_MODEL
+    model, researcher_model = user_models(account, settings)
     t0 = time.time()
     tokens = 0
     try:
@@ -144,7 +142,14 @@ def run_planner(event: PlannerEvent, deps: PlannerDeps) -> dict[str, Any]:
             status = "skipped_limit"
             return record(status, error=str(e))
 
-        fields = {"status": "running", "mode": mode, "trigger": event.trigger, "model": model, "started_at": iso()}
+        fields = {
+            "status": "running",
+            "mode": mode,
+            "trigger": event.trigger,
+            "model": model,
+            "researcher_model": researcher_model,
+            "started_at": iso(),
+        }
         if repo.get_run(user_id, run_id):
             repo.update_run(user_id, run_id, **fields)
         else:
@@ -161,7 +166,11 @@ def run_planner(event: PlannerEvent, deps: PlannerDeps) -> dict[str, Any]:
         repo.update_run(user_id, run_id, focus=focus.model_dump())
 
         research_payload = ResearchRequest(
-            user_id=user_id, run_id=run_id, request=_research_request(focus, mode), model=model, purpose="initial"
+            user_id=user_id,
+            run_id=run_id,
+            request=_research_request(focus, mode),
+            model=researcher_model,
+            purpose="initial",
         ).model_dump()
         try:
             research = ResearchResponse.model_validate(
@@ -195,6 +204,7 @@ def run_planner(event: PlannerEvent, deps: PlannerDeps) -> dict[str, Any]:
             run_id=run_id,
             mode=mode,
             model=model,  # type: ignore[arg-type]
+            researcher_model=researcher_model,
             brief=research.brief,
             deadline_epoch=trader_deadline,
         ).model_dump(mode="json")

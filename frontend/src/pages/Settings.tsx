@@ -30,14 +30,23 @@ function ConfirmAction({
       <p className="muted">{description}</p>
       <div className="field">
         <label htmlFor={id}>Type {word} to confirm</label>
-        <input id={id} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
+        <input
+          id={id}
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          autoComplete="off"
+        />
       </div>
       {error && (
         <p className="error" role="alert">
           {error}
         </p>
       )}
-      <button className="btn btn-danger" disabled={typed !== word || pending} onClick={onConfirm}>
+      <button
+        className="btn btn-danger"
+        disabled={typed !== word || pending}
+        onClick={onConfirm}
+      >
         {pending ? "Working…" : button}
       </button>
     </section>
@@ -53,8 +62,11 @@ export function Settings() {
   const [saved, setSaved] = useState<string | null>(null);
 
   const saveSettings = useMutation({
-    mutationFn: (body: { model?: string; pushover_user_key?: string }) =>
-      api("/api/settings", { method: "PUT", body: JSON.stringify(body) }),
+    mutationFn: (body: {
+      trader_model?: string;
+      researcher_model?: string;
+      pushover_user_key?: string;
+    }) => api("/api/settings", { method: "PUT", body: JSON.stringify(body) }),
     onSuccess: () => {
       setSaved("Saved.");
       void qc.invalidateQueries({ queryKey: ["settings"] });
@@ -62,11 +74,19 @@ export function Settings() {
     },
   });
   const reset = useMutation({
-    mutationFn: () => api("/api/account/reset", { method: "POST", body: JSON.stringify({ confirm: "RESET" }) }),
+    mutationFn: () =>
+      api("/api/account/reset", {
+        method: "POST",
+        body: JSON.stringify({ confirm: "RESET" }),
+      }),
     onSuccess: () => qc.invalidateQueries(),
   });
   const remove = useMutation({
-    mutationFn: () => api("/api/account", { method: "DELETE", body: JSON.stringify({ confirm: "DELETE" }) }),
+    mutationFn: () =>
+      api("/api/account", {
+        method: "DELETE",
+        body: JSON.stringify({ confirm: "DELETE" }),
+      }),
     onSuccess: () => void clerk.signOut({ redirectUrl: "/" }),
   });
 
@@ -84,15 +104,22 @@ export function Settings() {
       <div className="page-head">
         <div>
           <h1 className="page-title">Settings</h1>
-          <p className="page-sub">Notifications, model choice and your account.</p>
+          <p className="page-sub">
+            Notifications, model choice and your account.
+          </p>
         </div>
       </div>
       <div className="grid-2">
         <section className="card">
           <h2>Notifications</h2>
-          {!s.push_available && <p className="muted">Push notifications are not enabled for this app.</p>}
+          {!s.push_available && (
+            <p className="muted">
+              Push notifications are not enabled for this app.
+            </p>
+          )}
           <p className="muted">
-            Your trader can send a short summary after each run through Pushover. Status:{" "}
+            Your trader can send a short summary after each run through
+            Pushover. Status:{" "}
             {s.pushover_configured ? "your user key is saved" : "not set up"}.
           </p>
           <form
@@ -108,30 +135,76 @@ export function Settings() {
                 value={pushKey}
                 onChange={(e) => setPushKey(e.target.value)}
                 autoComplete="off"
-                placeholder={s.pushover_configured ? "Saved (enter a new key to replace it)" : "Your user key"}
+                placeholder={
+                  s.pushover_configured
+                    ? "Saved (enter a new key to replace it)"
+                    : "Your user key"
+                }
               />
-              <span className="hint">Leave empty and save to turn notifications off.</span>
+              <span className="hint">
+                Leave empty and save to turn notifications off.
+              </span>
             </div>
-            <button className="btn" type="submit" disabled={saveSettings.isPending}>
+            <button
+              className="btn"
+              type="submit"
+              disabled={saveSettings.isPending}
+            >
               Save notifications
             </button>
           </form>
         </section>
         <section className="card">
-          <h2>Model</h2>
-          {s.use_many_models ? (
-            <div className="field">
-              <label htmlFor="model">Model used by your trader and researcher</label>
-              <select id="model" value={s.model} onChange={(e) => saveSettings.mutate({ model: e.target.value })}>
-                {s.models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : (
-            <p className="muted">Everyone uses {s.models[0]?.label ?? s.model} in this app.</p>
+          <h2>Models</h2>
+          <p className="muted">
+            Choose a model for each role. Changes apply from the next run.
+          </p>
+          <div className="field">
+            <label htmlFor="trader-model">Trader model</label>
+            <select
+              id="trader-model"
+              value={s.trader_model}
+              disabled={!s.use_many_models || saveSettings.isPending}
+              onChange={(e) =>
+                saveSettings.mutate({ trader_model: e.target.value })
+              }
+            >
+              {s.models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+            <span className="hint">
+              Decides what to buy, sell or hold, and writes the rationale.
+            </span>
+          </div>
+          <div className="field">
+            <label htmlFor="researcher-model">Researcher model</label>
+            <select
+              id="researcher-model"
+              value={s.researcher_model}
+              disabled={!s.use_many_models || saveSettings.isPending}
+              onChange={(e) =>
+                saveSettings.mutate({ researcher_model: e.target.value })
+              }
+            >
+              {s.models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+            <span className="hint">
+              Searches the web and writes the research brief, including
+              follow-up questions.
+            </span>
+          </div>
+          {!s.use_many_models && (
+            <p className="dim">
+              This app runs on {s.models[0]?.label ?? s.trader_model} only. Turn
+              on USE_MANY_MODELS to choose other models.
+            </p>
           )}
         </section>
       </div>

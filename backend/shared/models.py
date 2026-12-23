@@ -136,6 +136,7 @@ class TraderRequest(BaseModel):
     run_id: str
     mode: Mode
     model: str
+    researcher_model: str  # used for the trader's follow-up research questions
     brief: ResearchBrief
     deadline_epoch: float
 

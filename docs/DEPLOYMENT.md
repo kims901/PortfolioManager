@@ -60,7 +60,7 @@ minimum permissions (`contents: read`, plus `id-token: write` only for the deplo
 |---|---|---|
 | `RUN_EVERY_N_MINUTES` | 60 | Default interval for new schedules (minimum 15) |
 | `RUN_EVEN_WHEN_MARKET_IS_CLOSED` | false | When false, the Planner stops before any LLM call if NYSE is closed (simulator mode is always open) |
-| `USE_MANY_MODELS` | false | When true, each user picks one model in Settings |
+| `USE_MANY_MODELS` | false | When true, each user picks a trader model and a researcher model in Settings. The planner always uses gpt-5.4-mini |
 | `DAILY_RUN_CAP` | 24 | Agent runs per user per UTC day |
 | `ENABLE_WAF`, `WAF_RATE_LIMIT` | true, 1000 | Per-IP rate rule on CloudFront (requests per 5 minutes) |
 | `AGENT_RESERVED_CONCURRENCY` | 0 | Reserved concurrency on agent Lambdas; 0 is off |
