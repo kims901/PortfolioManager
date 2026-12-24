@@ -68,6 +68,9 @@ def test_every_option_resolves_to_bedrock_and_defaults_are_amazon():
         assert isinstance(model, BedrockConverseModel) and model.option.bedrock_id == option.bedrock_id
     with pytest.raises(UserError):
         get_model("gpt-5.4-mini")
+    # Every Bedrock ID is covered by the BedrockModels IAM statement's patterns.
+    patterns = ("us.amazon.nova-", "us.openai.gpt-", "openai.gpt-", "deepseek.")
+    assert all(m.bedrock_id.startswith(patterns) for m in MODEL_OPTIONS)
 
 
 async def test_structured_output_from_fenced_json():

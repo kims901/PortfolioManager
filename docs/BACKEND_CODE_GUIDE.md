@@ -69,9 +69,9 @@ The API only starts a run; the planner owns it from there and always records a f
 
 | Constant | Value | What it controls |
 | --- | --- | --- |
-| `MODEL_OPTIONS` | 5 models | Each model's app ID, label, provider (Amazon, OpenAI, DeepSeek), Bedrock ID and output token limit |
+| `MODEL_OPTIONS` | 9 models | Each model's app ID, label, provider (Amazon, OpenAI, DeepSeek), Bedrock ID and output token limit |
 | `DEFAULT_MODEL`, `PLANNER_MODEL` | `amazon.nova-2-lite` | The model used when only one is allowed, and the planner’s model |
-| `SELECTABLE_MODELS` | 5 models | What users can pick when `USE_MANY_MODELS` is on |
+| `SELECTABLE_MODELS` | 9 models | What users can pick when `USE_MANY_MODELS` is on |
 | `INITIAL_BALANCE` | 10000 | Starting simulated cash |
 | `SPREAD` | 0.002 | 0.2% price spread applied to every simulated trade |
 | `MAX_TURNS` | 20 | Agent turns per run (fewer turns, fewer tokens; a run that needs more fails with `max_turns`) |

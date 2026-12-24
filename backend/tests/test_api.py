@@ -267,7 +267,7 @@ def test_trader_and_researcher_models_are_set_separately(client, repo, monkeypat
         assert client.put("/api/settings", json=body, headers=auth()).status_code == 200
         s = client.get("/api/settings", headers=auth()).json()
         assert (s["trader_model"], s["researcher_model"]) == ("openai.gpt-5.5", "deepseek.v3.2")
-        assert [m["provider"] for m in s["models"]] == ["Amazon", "Amazon", "OpenAI", "OpenAI", "DeepSeek"]
+        assert [m["provider"] for m in s["models"]] == ["Amazon"] * 2 + ["OpenAI"] * 5 + ["DeepSeek"] * 2
         p = client.get("/api/portfolio", headers=auth()).json()
         assert (p["model"], p["researcher_model"]) == ("openai.gpt-5.5", "deepseek.v3.2")
         assert p["researcher_model_label"] == "DeepSeek V3.2"

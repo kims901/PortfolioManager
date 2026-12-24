@@ -167,9 +167,13 @@ prices for US inference profiles, December 2026; check current pricing):
 |---|---|
 | Amazon Nova 2 Lite (default) | about $0.06 |
 | Amazon Nova Pro | about $0.11 |
+| OpenAI GPT-6 Luna | about $0.015 |
 | OpenAI GPT-5.6 Luna | about $0.03 |
 | OpenAI GPT-5.5 | about $0.80 |
+| OpenAI gpt-oss-120b | about $0.02 |
+| OpenAI gpt-oss-20b | about $0.01 |
 | DeepSeek V3.2 | about $0.08 |
+| DeepSeek V3.1 | about $0.07 |
 
 Each run in the app shows its real token count. Set `MONTHLY_BUDGET_USD` and `ALARM_EMAIL` for a
 budget alert, and `DAILY_RUN_CAP` to bound model spend per user.

@@ -32,9 +32,15 @@ class ModelOption:
 MODEL_OPTIONS: tuple[ModelOption, ...] = (
     ModelOption("amazon.nova-2-lite", "Amazon Nova 2 Lite", "Amazon", "us.amazon.nova-2-lite-v1:0"),
     ModelOption("amazon.nova-pro", "Amazon Nova Pro", "Amazon", "us.amazon.nova-pro-v1:0"),
+    ModelOption("openai.gpt-6-luna", "OpenAI GPT-6 Luna", "OpenAI", "us.openai.gpt-6-luna", 16000),
     ModelOption("openai.gpt-5.6-luna", "OpenAI GPT-5.6 Luna", "OpenAI", "us.openai.gpt-5.6-luna", 16000),
     ModelOption("openai.gpt-5.5", "OpenAI GPT-5.5", "OpenAI", "us.openai.gpt-5.5", 16000),
+    # OpenAI's open-weight models: in-Region only, and no Marketplace subscription needed.
+    ModelOption("openai.gpt-oss-120b", "OpenAI gpt-oss-120b", "OpenAI", "openai.gpt-oss-120b-1:0", 16000),
+    ModelOption("openai.gpt-oss-20b", "OpenAI gpt-oss-20b", "OpenAI", "openai.gpt-oss-20b-1:0", 16000),
     ModelOption("deepseek.v3.2", "DeepSeek V3.2", "DeepSeek", "deepseek.v3.2"),
+    # Legacy on Bedrock; AWS retires it on March 30, 2027.
+    ModelOption("deepseek.v3.1", "DeepSeek V3.1", "DeepSeek", "deepseek.v3-v1:0"),
 )
 MODELS_BY_ID = {m.id: m for m in MODEL_OPTIONS}
 DEFAULT_MODEL = "amazon.nova-2-lite"

@@ -87,9 +87,13 @@ Lambda's role has `bedrock:InvokeModel` on the models in `MODEL_OPTIONS`
 |---|---|---|
 | Amazon Nova 2 Lite | `us.amazon.nova-2-lite-v1:0` | Default and Planner model |
 | Amazon Nova Pro | `us.amazon.nova-pro-v1:0` | |
+| OpenAI GPT-6 Luna | `us.openai.gpt-6-luna` | Needs the one-time subscription below; the cheapest GPT model on Bedrock |
 | OpenAI GPT-5.6 Luna | `us.openai.gpt-5.6-luna` | Needs the one-time subscription below |
 | OpenAI GPT-5.5 | `us.openai.gpt-5.5` | Needs the one-time subscription below; much the most expensive |
+| OpenAI gpt-oss-120b | `openai.gpt-oss-120b-1:0` | Open-weight; us-east-1 only; no subscription needed |
+| OpenAI gpt-oss-20b | `openai.gpt-oss-20b-1:0` | Open-weight; us-east-1 only; no subscription needed |
 | DeepSeek V3.2 | `deepseek.v3.2` | Runs in us-east-1 only (no cross-Region profile) |
+| DeepSeek V3.1 | `deepseek.v3-v1:0` | Legacy on Bedrock; AWS retires it on March 30, 2027 |
 
 A `us.` ID is a US cross-Region inference profile: Bedrock may serve a call from us-east-1,
 us-east-2 or us-west-2, so the IAM statement allows the model in any Region. Nova 2 Lite and
@@ -98,7 +102,7 @@ the OpenAI models aren't offered in-Region in us-east-1, which is why profiles a
 **One-time steps in the AWS account**
 
 1. Amazon and DeepSeek models are available by default. Nothing to do.
-2. OpenAI models are sold through AWS Marketplace. The first call subscribes the account, and
+2. OpenAI GPT models (not gpt-oss) are sold through AWS Marketplace. The first call subscribes the account, and
    that call must come from someone with `aws-marketplace:Subscribe`,
    `aws-marketplace:Unsubscribe` and `aws-marketplace:ViewSubscriptions`. The Lambda roles
    don't have these on purpose. As an admin, open each OpenAI model once in the Bedrock console
