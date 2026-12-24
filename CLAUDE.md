@@ -16,7 +16,7 @@ Scheduler, all defined in CloudFormation and deployed by GitHub Actions to us-ea
 | `backend/api/` | FastAPI app (`app.py`), dependencies (`deps.py`), Lambda handler |
 | `backend/agents/` | Planner, Researcher, Trader Lambdas, prompts (`templates.py`), MCP launch config, local mocked cycle |
 | `backend/mcp_servers/` | Accounts, Market Data (simulator), Push, safe Fetch MCP servers; `node/` pins Tavily + memory servers |
-| `backend/shared/` | Config, secrets, DynamoDB repository, money/symbols, prices, market hours, limits, schedules, memory store, auth |
+| `backend/shared/` | Config, secrets, Bedrock model adapter, premium users (`plans.py`), DynamoDB repository, money/symbols, prices, market hours, limits, schedules, memory store, auth |
 | `backend/cleanup/` | Daily Lambda that removes data for users deleted in Clerk |
 | `backend/tests/` | pytest suite (all outside services mocked) |
 | `infra/` | `foundation.yaml`, `data.yaml`, `backend.yaml`, `frontend.yaml` |
@@ -79,7 +79,7 @@ pass each other short, validated Pydantic objects, not conversations.
 
 - Planner: code does everything except choosing the research focus (one small LLM call).
 - Researcher: Fetch, Tavily (`tavily_search` only), Memory. Returns a `ResearchBrief`.
-- Trader: Accounts, Push, Market Data, plus the `Researcher` tool (max 2 follow-ups).
+- Trader: Accounts, Push, Market Data, plus the `Researcher` tool (max 1 follow-up, `MAX_FOLLOWUP_RESEARCH`).
 
 ## Security rules
 
@@ -100,5 +100,6 @@ pass each other short, validated Pydantic objects, not conversations.
 Every AWS resource is in `infra/*.yaml`. Do not create or change resources by hand or
 with SDK calls. Outside CloudFormation, workflows may only push images, upload templates
 and site files, clear the CloudFront cache, configure Clerk and run checks; the app may
-only create per-user schedules. Data tables and the memory bucket are retained and
+only create per-user schedules. The one-time Bedrock Marketplace subscription for OpenAI models
+and the Clerk premium flag are done by a person in the console and dashboard, never by code. Data tables and the memory bucket are retained and
 protected: the deploy stops if a change set would replace or delete them.

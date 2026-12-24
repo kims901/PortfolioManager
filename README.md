@@ -23,14 +23,14 @@ how its trades actually performed.
 |---|---|---|
 | AWS account | Hosting (us-east-1) | aws.amazon.com. An IAM user with admin rights for the first deploy |
 | Clerk | Sign-up, sign-in, password reset | clerk.com: create an application; copy the publishable and secret keys |
-| Amazon Bedrock (in the same AWS account) | The Planner, Researcher and Trader models: Amazon Nova by default, OpenAI GPT and DeepSeek to choose from | Nothing to sign up for; see "Amazon Bedrock" in docs/DEPLOYMENT.md for the one-time steps |
+| Amazon Bedrock (in the same AWS account) | The Planner, Researcher and Trader models: OpenAI GPT-6 Luna by default, with Amazon Nova, other OpenAI models and DeepSeek to choose from | No key to create. OpenAI GPT models need a one-time step in the Bedrock console (step 6 under **First deployment**) |
 | Tavily | Web search for the Researcher | tavily.com (free tier works for light use) |
 | Massive (optional) | Live prices and Massive's market data MCP server | massive.com. Without it, prices are simulated |
 | Pushover (optional) | Push summaries after each run | pushover.net: create an application for the token; each user adds their own user key in Settings |
 | OpenAI (optional) | Only to view agent traces on the OpenAI Traces page; no model calls use it | platform.openai.com |
 
 In Clerk, turn on **email verification** and **password** sign-in (Configure > User &
-authentication). The API also needs a Clerk JWT template. The deploy workflow creates it in AWS
+authentication). Premium users are marked in Clerk too (step 7 under **First deployment**). The API also needs a Clerk JWT template. The deploy workflow creates it in AWS
 deployments; for local runs you create it once with the command under **Set up Clerk once** below.
 
 ## Local setup
@@ -135,14 +135,24 @@ Changing a secret and re-running the deploy updates it in AWS Systems Manager Pa
 5. In the Clerk dashboard, add the site URL to your production instance's allowed origins if
    Clerk asks for it (Clerk production instances also need your own domain; see
    docs/DEPLOYMENT.md).
-6. Optional, recommended: copy the `GitHubDeployRoleArn` from the job summary into a repository
+6. **Turn on the OpenAI models in Bedrock, once.** The default model, GPT-6 Luna, and the other
+   OpenAI GPT models are sold through AWS Marketplace. As an AWS admin, open Amazon Bedrock in
+   us-east-1, open each OpenAI GPT model in the Model catalog, read its license, and send one
+   message in the playground. Until then, runs with those models fail with `model_auth`.
+7. **Mark premium users in Clerk.** In the Clerk dashboard: **Users**, pick the user,
+   **Metadata**, **Public**, set `{"premium": true}`, Save. It applies within about a minute.
+   Premium users may pick Amazon Nova Pro and OpenAI GPT-5.5, and any model for scheduled runs;
+   everyone else's scheduled runs use the four lowest-cost models.
+8. Optional, recommended: copy the `GitHubDeployRoleArn` from the job summary into a repository
    **variable** named `AWS_DEPLOY_ROLE_ARN`. Later deploys use short-lived OIDC credentials, and
    you can delete the two AWS key secrets.
 
 Then sign up, pick a starting style, turn on the schedule, click **Run now**, and watch the
 activity log, trades with rationale, and strategy changes.
 
-Later pushes to `main` update everything with no manual steps. **Actions > rollback** redeploys
+Later pushes to `main` update everything with no manual steps. On a new AWS account, choose
+the **Paid plan** at sign-up: the Free plan may block the OpenAI models and closes the account
+after 6 months or when its credits run out. **Actions > rollback** redeploys
 an earlier commit.
 
 ## Estimated monthly cost
@@ -163,17 +173,21 @@ weekdays (about 21 runs a month); hourly runs during market hours are about 150.
 Per-run cost by model, for a typical run of about 100,000 input and 8,000 output tokens (Bedrock
 prices for US inference profiles, December 2026; check current pricing):
 
-| Model | Per run |
-|---|---|
-| Amazon Nova 2 Lite | about $0.06 |
-| Amazon Nova Pro | about $0.11 |
-| OpenAI GPT-6 Luna (default) | about $0.015 |
-| OpenAI GPT-5.6 Luna | about $0.03 |
-| OpenAI GPT-5.5 | about $0.80 |
-| OpenAI gpt-oss-120b | about $0.02 |
-| OpenAI gpt-oss-20b | about $0.01 |
-| DeepSeek V3.2 | about $0.08 |
-| DeepSeek V3.1 | about $0.07 |
+| Model, cheapest first | Per run | Who can pick it |
+|---|---|---|
+| OpenAI gpt-oss-20b | about $0.01 | everyone, also on a schedule |
+| OpenAI GPT-6 Luna (default) | about $0.015 | everyone, also on a schedule |
+| OpenAI gpt-oss-120b | about $0.02 | everyone, also on a schedule |
+| OpenAI GPT-5.6 Luna | about $0.03 | everyone, also on a schedule |
+| Amazon Nova 2 Lite | about $0.055 | everyone, Run now only unless premium |
+| DeepSeek V3.1 | about $0.07 | everyone, Run now only unless premium |
+| DeepSeek V3.2 | about $0.08 | everyone, Run now only unless premium |
+| Amazon Nova Pro | about $0.11 | premium only |
+| OpenAI GPT-5.5 | about $0.80 | premium only |
+
+For example, 10 users on a schedule 5 times a day plus 15 Run now runs a day is about 1,365
+runs a month, so about $21 on GPT-6 Luna or about $1,100 if everyone used GPT-5.5, plus a paid
+Tavily plan at that volume.
 
 Each run in the app shows its real token count. Set `MONTHLY_BUDGET_USD` and `ALARM_EMAIL` for a
 budget alert, and `DAILY_RUN_CAP` to bound model spend per user.
@@ -190,6 +204,8 @@ budget alert, and `DAILY_RUN_CAP` to bound model spend per user.
 | Sign-in works but every API call returns 401 | The Clerk JWT template exists (the deploy creates it; locally, run the command under **Set up Clerk once**), the site URL is in the API's allowed origins (the deploy sets it), and the frontend was built with the same Clerk instance as `CLERK_SECRET_KEY` |
 | Runs say "skipped_market_closed" | Expected outside NYSE hours with live prices. Set `RUN_EVEN_WHEN_MARKET_IS_CLOSED` to true to run anyway |
 | Runs say "research_failed" | Check the Tavily key and quota. No trades happen when the first research fails, by design |
+| Runs fail with `model_auth` | For an OpenAI GPT model, do the one-time Bedrock console step (step 6 above). Otherwise check the Lambda role's `BedrockModels` permission, or locally the AWS profile in `BEDROCK_AWS_PROFILE` |
+| A premium user still sees models marked Premium | Check `{"premium": true}` in their Clerk public metadata, and that the JWT template has the `premium` claim (the deploy sets it; locally, run the command under **Set up Clerk once** again). It applies within about a minute |
 | A schedule never runs | Check the dead-letter queue alarm and the planner's CloudWatch logs |
 | Local server: "authentication is not configured" | Set `CLERK_PUBLISHABLE_KEY` in `.env` |
 

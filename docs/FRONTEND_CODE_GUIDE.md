@@ -1,12 +1,12 @@
 # Frontend code guide
 
-Written Dec 23, 2026, for `main` at commit 67db0c2. Backend and AWS guides will follow as separate files.
+Written Dec 23, 2026, and updated Dec 24, 2026, for `main` after PR #11 (model dropdowns grouped by provider, premium-only models, and model pickers for scheduled runs). The [Backend code guide](BACKEND_CODE_GUIDE.md), [AWS infrastructure and deploy guide](AWS_DEPLOY_GUIDE.md) and [Docker guide](DOCKER_GUIDE.md) cover the rest.
 
 ## How to read this guide
 
 The frontend is a single-page React 19 app, built with Vite and TypeScript, of about 3,300 lines in `frontend/`. It only ever talks to its own origin: every data call goes to a path under `/api/`, which Vite forwards to FastAPI on port 8000 when you run locally, and which CloudFront forwards to API Gateway in AWS. Clerk handles sign-in, TanStack Query fetches and caches server data, React Router picks the page, and uPlot draws the one chart.
 
-This guide covers the `main` branch after PRs #1 and #2. Each file gets what it does, how it connects to the rest and to the backend, and anything worth knowing before you change or deploy it.
+This guide covers the `main` branch after PR #11. Each file gets what it does, how it connects to the rest and to the backend, and anything worth knowing before you change or deploy it.
 
 ```mermaid
 flowchart TD
@@ -39,7 +39,7 @@ After those, `src/pages/Home.tsx` shows how a page uses the hooks and components
 | `frontend/` (top level) | Build and tool config: `package.json`, `vite.config.ts`, `tsconfig.json`, `eslint.config.js`, `index.html`, `.env.example` |
 | `src/` | Entry point, routes, API client, data hooks, formatting and theme helpers, global CSS |
 | `src/pages/` | One file per screen: public pages, style picker, dashboard, strategy, schedule, settings |
-| `src/components/` | Shared pieces: route guards, app shell, footer, icons, chart, heatmap, trades list, activity log |
+| `src/components/` | Shared pieces: route guards, app shell, footer, icons, chart, heatmap, trades list, activity log, model dropdown options |
 | `src/assets/` | Three SVG illustrations for the public pages and dashboard header |
 | `src/test/` | Vitest and Testing Library tests, with a shared render helper |
 | `public/` | `favicon.svg`, copied as is into the build |
@@ -90,8 +90,8 @@ This is a client-side guard for a good experience only. The real protection is t
 
 **`src/api.ts`**: the contract with the backend, in two parts.
 
-- **Types**: one TypeScript interface per JSON shape the backend returns: `Portfolio` (cash, value, P/L, `holdings`, `time_series`, strategy, `market`, `active_run`), `Holding`, `Trade`, `Activity` and `LogRow`, `StrategyResponse` and `StrategyVersion`, `ScheduleConfig`, `ScheduleResponse` and `Preset`, `Run` and its research `Brief`, `UserSettings` and `StyleOption`. Nothing checks these at runtime: they are a promise that has to match the backend’s Pydantic models. When you change a backend response, change the interface here too, and `tsc` will point at every page that breaks.
-- **Fetching**: `request()` is a thin `fetch` wrapper. It adds `Authorization: Bearer <token>`, sets `Content-Type: application/json` when there’s a body, and on any non-2xx response throws an `ApiError` with the status and FastAPI’s `detail` message (it also unpacks FastAPI’s validation-error list). `useApi()` is the hook every page uses: it asks Clerk for a fresh token from the JWT template on each call (`getToken({ template })`), then calls `request()`. The template matters because API Gateway’s JWT authorizer checks the token’s audience, and only the template’s token carries the right one. Clerk caches the token and refreshes it before it expires, so calling it per request is cheap.
+- **Types**: one TypeScript interface per JSON shape the backend returns: `Portfolio` (cash, value, P/L, `holdings`, `time_series`, strategy, `market`, `active_run`), `Holding`, `Trade`, `Activity` and `LogRow`, `StrategyResponse` and `StrategyVersion`, `ScheduleConfig` (including its optional `trader_model` and `researcher_model`), `ScheduleResponse` and `Preset`, `Run` and its research `Brief`, `UserSettings`, `ModelChoice` and `StyleOption`. `ModelChoice` is one dropdown entry: `id`, `label`, `provider`, `premium_only`, and `allowed` (whether this user may pick it here). `UserSettings` and `ScheduleResponse` both carry `is_premium` and a `models` list. Nothing checks these at runtime: they are a promise that has to match the backend’s Pydantic models. When you change a backend response, change the interface here too, and `tsc` will point at every page that breaks.
+- **Fetching**: `request()` is a thin `fetch` wrapper. It adds `Authorization: Bearer <token>`, sets `Content-Type: application/json` when there’s a body, and on any non-2xx response throws an `ApiError` with the status and FastAPI’s `detail` message (it also unpacks FastAPI’s validation-error list). That includes a 429 when the user passes their per-minute request limit and a 403 when they pick a model they may not use. `useApi()` is the hook every page uses: it asks Clerk for a fresh token from the JWT template on each call (`getToken({ template })`), then calls `request()`. The template matters because API Gateway’s JWT authorizer checks the token’s audience, and only the template’s token carries the right one. Clerk caches the token and refreshes it before it expires, so calling it per request is cheap.
 
 **`src/hooks.ts`**: every TanStack Query hook, so pages never build URLs themselves. Each query has a key; a mutation “invalidates” keys afterwards, which makes those queries refetch.
 
@@ -136,13 +136,14 @@ All numbers come straight from the backend; the page only sorts, sums and format
 
 - `ScheduleForm` (exported for tests) holds the form state: on or paused, a preset from the backend’s `presets` list, a custom interval in minutes, or an advanced cron, plus a time zone from the browser’s own list. `build()` turns the choice into a `ScheduleConfig`; `validateSchedule()` checks it before saving.
 - The rules mirror AWS: intervals must be at least 15 minutes and at most 7 days, and cron must be the six-field EventBridge format (`minute hour day-of-month month day-of-week year`) with `?` in one of the two day fields. That’s because the backend turns this config into an EventBridge Scheduler schedule. The backend validates again; the client check just gives a faster message.
+- When the app offers more than one model, the form also has a trader model and a researcher model for scheduled runs, separate from the Run now choices in Settings. The options come from the schedule response’s `models` list through `ModelOptions`, so a standard user sees only the four lowest-cost models enabled (the rest marked “Run now only” or “Premium”) and a hint that explains why. They default to the saved schedule models, or the account default, GPT-6 Luna.
 - The form gets `key={config.updated_at}`, so after a save the form remounts with the saved values instead of keeping stale local state.
 - A status card shows on or paused, the next run time, and runs today against the daily cap. The run history table uses `useRuns` and shows each run’s trigger, mode, a status pill (`STATUS_LABELS` maps backend statuses such as `skipped_market_closed` to plain words), trade count, and the research brief with its sources and the appraisal.
 
 **`src/pages/Settings.tsx`**: `/settings`. Three areas, all on `useSettings` and `PUT /api/settings`:
 
 - Notifications: a Pushover user key. Saving an empty value turns notifications off. The saved key is never sent back; the page only shows whether one is set.
-- Models: two dropdowns, trader and researcher, grouped by provider (Amazon, OpenAI, DeepSeek), each saving immediately on change. They’re disabled when the backend says `use_many_models` is false (the `USE_MANY_MODELS` setting).
+- Models: two dropdowns for Run now, trader and researcher, built with `ModelOptions` and grouped by provider (Amazon, OpenAI, DeepSeek), each saving immediately on change. A model the user may not pick stays visible but disabled and marked “(Premium)”, with a one-line note under the dropdowns for standard users. They’re disabled when the backend says `use_many_models` is false (the `USE_MANY_MODELS` setting).
 - `ConfirmAction`, a reusable danger card that only enables its button once you type the exact word. Reset posts to `/api/account/reset` with `{confirm: "RESET"}`; Delete calls `DELETE /api/account` with `{confirm: "DELETE"}` and then signs the user out of Clerk. The backend checks the same words.
 
 ### 5. Shared components
@@ -156,6 +157,8 @@ All numbers come straight from the backend; the page only sorts, sums and format
 **`src/components/PortfolioChart.tsx`**: the value-over-time line chart, on uPlot (a very small, fast canvas chart library). Two effects split the work. The first runs once: it creates the chart, sizes it to its container with a `ResizeObserver` (at least 200 px tall), redraws on the `themechange` event, and destroys it on unmount. The second runs whenever `points` change and only calls `setData`, converting ISO times to Unix seconds. Colors are read from CSS variables at draw time (`--trend-up`, `--trend-down`, `--grid`, `--fg-muted`), and the line and its gradient fill turn green or red by whether the last value is above the first. That’s why `styles.css` notes those four variables must stay hex: `hexToRgba` parses them. The scale functions pad the range so a single point or a flat line still draws.
 
 **`src/components/Heatmap.tsx`**: the holdings tiles. Each tile’s width comes from `flexGrow` set to its share of the total value (at least 5%), and its color comes from `data-pnl="up"` or `"down"` in CSS. It also keeps the previous prices in a `useRef`, and when a 30-second refresh brings a different price, it adds a `flash-up` or `flash-down` class for 600 ms. Screen readers get a hidden text line with the profit or loss.
+
+**`src/components/ModelOptions.tsx`**: the `<option>` list for every model dropdown, on Settings and Schedule. It groups the API’s `models` list into an `<optgroup>` per provider, in the order the API sends them, and disables any model whose `allowed` is false, labelled “(Premium)” when `premium_only` is why, otherwise “(Run now only)”. Which models are allowed is decided by the backend; this component only shows it.
 
 **`src/components/TradesList.tsx`**: recent trades, newest first, each with a BUY or SELL pill, quantity, symbol and price, realized P/L on sells, a short date, and the trader’s written rationale underneath.
 
@@ -179,9 +182,9 @@ The tests run in Vitest with jsdom (a simulated browser), using Testing Library 
 
 **`src/test/schedule.test.tsx`**: tests `ScheduleForm` on its own: the default save (once a day at 9:45 on weekdays, New York time), the fallback to the first preset, rejecting a 10-minute interval, saving a paused advanced cron, and `validateSchedule` catching a cron with the wrong number of fields or without a `?`.
 
-**`src/test/settings.test.tsx`**: checks that changing each model dropdown sends its own `PUT /api/settings` body, and that both dropdowns are disabled when the backend allows only one model.
+**`src/test/settings.test.tsx`**: checks that changing each model dropdown sends its own `PUT /api/settings` body, that the models are grouped by provider with Amazon first, and that both dropdowns are disabled when the backend allows only one model.
 
-There are no tests yet for Strategy, StylePicker’s save flow, Reset or Delete, or the chart.
+There are no tests yet for Strategy, StylePicker’s save flow, Reset or Delete, the chart, or the premium labels and the schedule model pickers.
 
 ### 8. Frontend points to check before the AWS deploy
 

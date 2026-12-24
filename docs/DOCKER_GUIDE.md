@@ -1,6 +1,6 @@
 # Docker guide
 
-Written Dec 23, 2026, for `main` at commit f6ae850.
+Written Dec 23, 2026, and checked Dec 24, 2026, against `main` after PR #11. The Dockerfiles haven’t changed since the guide was written; the notes on ECR, Bedrock and running the agents image are updated.
 
 ## How to read this guide
 
@@ -9,7 +9,7 @@ The `docker/` folder holds two Dockerfiles, one for each container image the bac
 - **`api.Dockerfile`** (14 lines): a lean image for the API and the daily cleanup job.
 - **`agents.Dockerfile`** (39 lines): a bigger image for the planner, researcher and trader, which also carries Node, the pinned Node MCP servers and Massive’s MCP server, because the agents start those as child processes.
 
-You never build or push these by hand: every deploy builds them, pushes them to ECR and points the Lambdas at them. This guide covers `main` at commit f6ae850, line by line, then `.dockerignore`, how the deploy uses the images, how to try one on your Mac, and what to watch when you change them. The [Backend code guide](BACKEND_CODE_GUIDE.md) explains the code inside them, and the [AWS infrastructure and deploy guide](AWS_DEPLOY_GUIDE.md) explains the stacks they run in.
+You never build or push these by hand: every deploy builds them, pushes them to ECR and points the Lambdas at them. This guide covers `main` line by line, then `.dockerignore`, how the deploy uses the images, how to try one on your Mac, and what to watch when you change them. The [Backend code guide](BACKEND_CODE_GUIDE.md) explains the code inside them, and the [AWS infrastructure and deploy guide](AWS_DEPLOY_GUIDE.md) explains the stacks they run in.
 
 ```mermaid
 flowchart TB
@@ -160,7 +160,7 @@ You don’t build or push these yourself. On every deploy, `.github/workflows/_d
 1. **Reads the architecture** from the `LambdaArchitecture` default in `infra/backend.yaml` (`x86_64`, or `arm64`). The images and the Lambdas must match.
 2. **Checks ECR first**: if an image tagged with this commit’s SHA already exists (a re-run or a rollback), it reuses it and skips the build.
 3. **Builds** each Dockerfile with Docker Buildx for `linux/amd64` (or `linux/arm64`, using QEMU emulation on GitHub’s x86 runner, which is much slower), without provenance or SBOM attachments, which Lambda doesn’t accept well.
-4. **Pushes** to the two ECR repositories from the foundation stack, tagged with the full commit SHA. The repositories have immutable tags, so a tag can never point at a different image later, scan each image on push, and keep only the newest 15.
+4. **Pushes** to the two ECR repositories from the foundation stack, tagged with the full commit SHA. The repositories have immutable tags, so a tag can never point at a different image later, scan each image on push, and keep only the newest 5.
 5. **Passes the digests** (`repository@sha256:...`), not the tags, to the backend stack as `ApiImageUri` and `AgentsImageUri`. CloudFormation then updates the Lambdas only when an image’s content actually changed.
 
 In `infra/backend.yaml`, five functions use the two images (`PackageType: Image`):
@@ -174,6 +174,8 @@ In `infra/backend.yaml`, five functions use the two images (`PackageType: Image`
 | trader | agents | `backend.agents.trader.handler` | 2 GB | 1 GB |
 
 The researcher and trader get more memory and `/tmp` space because they run several MCP server processes and the researcher downloads the user’s memory file to `/tmp`.
+
+Neither image holds a model API key. The agents image calls Amazon Bedrock with `boto3`, which is already in the locked dependencies, and in Lambda it signs those calls with the function’s IAM role. That’s why moving the models to Bedrock needed no Dockerfile change.
 
 ## 5. Building and trying an image on your Mac
 
@@ -197,7 +199,7 @@ docker run --rm -p 9000:8080 pm-api
 curl -s http://localhost:9000/2015-03-31/functions/function/invocations -d '{"version":"2.0","routeKey":"GET /api/health","rawPath":"/api/health","rawQueryString":"","headers":{},"requestContext":{"http":{"method":"GET","path":"/api/health","sourceIp":"127.0.0.1"},"stage":"$default"},"isBase64Encoded":false}'
 ```
 
-The answer should have `"statusCode": 200` and a body of `{"status":"ok"}`. Other routes need a real Clerk token and AWS tables, so for anything beyond a health check, the local server is the better tool. To try another handler from the same image, pass it after the image name, for example `docker run --rm -p 9000:8080 pm-agents backend.agents.trader.handler`.
+The answer should have `"statusCode": 200` and a body of `{"status":"ok"}`. Other routes need a real Clerk token and AWS tables, so for anything beyond a health check, the local server is the better tool. To try another handler from the same image, pass it after the image name, for example `docker run --rm -p 9000:8080 pm-agents backend.agents.trader.handler`. An agent handler started this way can’t do a real run: it would need AWS credentials for Bedrock and the tables, which the container doesn’t have. Use the local server for that.
 
 ## 6. Things to know before you change a Dockerfile
 

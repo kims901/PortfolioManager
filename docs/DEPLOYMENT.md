@@ -1,7 +1,8 @@
 # Deployment
 
 All AWS resources are defined in `infra/*.yaml` and deployed by GitHub Actions to us-east-1.
-There is no setup script and no console step.
+There is no setup script. Two one-time steps happen by hand: subscribing the AWS account to the
+OpenAI models on Bedrock, and marking premium users in Clerk (both under "Amazon Bedrock").
 
 ## Workflows
 
@@ -28,8 +29,9 @@ minimum permissions (`contents: read`, plus `id-token: write` only for the deplo
 5. **Images.** Builds the `api` and `agents` images for the template's architecture, tags them
    with the commit SHA, pushes to ECR (tags are immutable) and passes the **digests** to
    CloudFormation. A tag that already exists (a rollback) is reused, not rebuilt.
-6. **Clerk.** Creates or updates the `portfolio-manager` JWT template (`aud` claim) through the
-   Clerk Backend API and derives the issuer from the publishable key.
+6. **Clerk.** Creates or updates the `portfolio-manager` JWT template (`aud` claim, and a
+   `premium` claim from the user's public metadata) through the Clerk Backend API and derives
+   the issuer from the publishable key.
 7. **Data, backend and frontend stacks**, in that order. On the very first deploy the backend is
    updated once more after the frontend exists, so the API knows the site's origin.
 8. **Site.** Builds the React app with the stack outputs and Clerk key, uploads it (hashed assets
@@ -56,7 +58,8 @@ minimum permissions (`contents: read`, plus `id-token: write` only for the deplo
   SecureString parameter under `/portfolio-manager/secrets/` (encrypted with the free `aws/ssm`
   key; standard parameters cost nothing), reading the values from environment variables, never
   from command-line arguments, outputs or artifacts. An empty optional secret removes its
-  parameter. Each Lambda's role may read only the parameters it needs.
+  parameter. Each Lambda's role may read only the parameters it needs (the Planner reads
+  `CLERK_SECRET_KEY` to check premium status once per run).
 
 ## Settings (`config/settings.json`)
 

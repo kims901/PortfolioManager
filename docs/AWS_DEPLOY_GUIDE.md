@@ -1,17 +1,17 @@
 # AWS infrastructure and deploy guide
 
-Written Dec 23, 2026, for `main` at commit 808b6d8.
+Written Dec 23, 2026, and updated Dec 24, 2026, for `main` after PR #11 (models on Amazon Bedrock, premium users in Clerk).
 
 ## How to read this guide
 
-Everything in AWS comes from four CloudFormation templates in `infra/`, deployed by GitHub Actions to us-east-1 on every push to `main`. There is no setup script and no console step: you supply settings in `config/settings.json` and keys as GitHub secrets. The four stacks are deployed in order, and each is kept small enough to change on its own:
+Everything in AWS comes from four CloudFormation templates in `infra/`, deployed by GitHub Actions to us-east-1 on every push to `main`. There is no setup script: you supply settings in `config/settings.json` and keys as GitHub secrets. Two things happen once by hand, outside the deploy: subscribing the AWS account to the OpenAI models on Bedrock (one visit to the Bedrock console), and marking premium users in the Clerk dashboard (section 7). The four stacks are deployed in order, and each is kept small enough to change on its own:
 
 - **foundation**: what deploying needs (image repositories, an artifact bucket, and two IAM roles).
 - **data**: everything with state (tables and the memory bucket), retained even if the stack is deleted. The API keys live in Parameter Store, written by the deploy.
 - **backend**: the five Lambdas, API Gateway, schedules, alarms and the budget.
 - **frontend**: the S3 site, CloudFront with the WAF on the free flat-rate plan, and an optional custom domain.
 
-This guide covers `main` at commit 808b6d8, template by template, then the scripts and workflows. The [Frontend code guide](FRONTEND_CODE_GUIDE.md) and [Backend code guide](BACKEND_CODE_GUIDE.md) cover the code these stacks run, and [DEPLOYMENT.md](DEPLOYMENT.md) is the short reference version of this guide.
+This guide covers `main` template by template, then the scripts and workflows. The [Frontend code guide](FRONTEND_CODE_GUIDE.md) and [Backend code guide](BACKEND_CODE_GUIDE.md) cover the code these stacks run, and [DEPLOYMENT.md](DEPLOYMENT.md) is the short reference version of this guide.
 
 ```mermaid
 flowchart TD
@@ -29,6 +29,7 @@ flowchart TD
     M["S3 memory bucket"]
   end
   PS["Parameter Store: API keys"]
+  BR["Amazon Bedrock: the models"]
   subgraph FO["foundation.yaml: what the deploy needs"]
     ECR["2 ECR repositories"]
     AB["Artifact bucket"]
@@ -37,6 +38,7 @@ flowchart TD
   CF -- "/api/*" --> GW
   L -- "tables, memory" --> DA
   L -- "API keys" --> PS
+  L -- "IAM, no key" --> BR
   GH["GitHub Actions"] -- "pushes images, deploys every stack" --> FO
 ```
 
@@ -53,6 +55,7 @@ data.yaml: state, always kept\
 7 DynamoDB tables\
 S3 memory bucket\
 Parameter Store: API keys\
+Amazon Bedrock: the models\
 foundation.yaml: what the deploy needs\
 2 ECR repositories\
 Artifact bucket\
@@ -77,7 +80,7 @@ The first stack, `portfolio-manager-foundation`. It holds nothing the app uses a
 - **Artifact bucket**: private, encrypted, versioned S3 bucket where the deploy uploads CloudFormation templates; files expire after 90 days, and a policy refuses any non-HTTPS request.
 - **GitHub OIDC provider**: lets GitHub Actions get short-lived AWS credentials without stored keys. If your account already has one, the workflow detects it and reuses it (`ExistingOidcProviderArn`).
 - **`CloudFormationExecutionRole`**: the role CloudFormation assumes to build the data, backend and frontend stacks. It has broad rights on the services the app uses (DynamoDB, S3, Lambda, API Gateway, CloudFront, WAF, Scheduler, SQS, SNS, CloudWatch, ECR, Budgets, ACM, the CloudFront flat-rate plan subscription and a few Route 53 actions), but it can only create IAM roles under the `/portfolio-manager/` path.
-- **`GitHubDeployRole`**: the role GitHub Actions can assume through OIDC, and only from this repository’s `main` branch. Its own rights are narrow: run CloudFormation on stacks named `portfolio-manager-*`, pass the execution role, push to the two ECR repositories, write the artifact and site buckets, clear the CloudFront cache, and write the API keys under `/portfolio-manager/secrets/` in Parameter Store. After the first deploy you switch the workflow to this role and delete the access keys (section 7).
+- **`GitHubDeployRole`**: the role GitHub Actions can assume through OIDC, and only from this repository’s `main` branch. Its own rights are narrow: run CloudFormation on stacks named `portfolio-manager-*`, pass the execution role, push to the two ECR repositories, write the artifact and site buckets, clear the CloudFront cache, and write the API keys under `/portfolio-manager/secrets/` in Parameter Store. After the first deploy you switch the workflow to this role and delete the access keys (section 7, step 8).
 
 Outputs: the two repository URIs, the artifact bucket name, and the two role ARNs. The `portfolio-manager-*` names in these policies are why `STACK_PREFIX` must stay `portfolio-manager`.
 
@@ -93,19 +96,19 @@ Every table and the bucket have `DeletionPolicy: Retain` and `UpdateReplacePolic
 
 ## 3. `infra/backend.yaml`: the code that runs
 
-The third stack, `portfolio-manager-backend`, about 960 lines. It takes the two image digests (never a `latest` tag), the Clerk issuer, audience and allowed origins, and the app settings from `config/settings.json` as parameters, and imports the tables, bucket and secrets from the data stack.
+The third stack, `portfolio-manager-backend`, about 1,060 lines. It takes the two image digests (never a `latest` tag), the Clerk issuer, audience and allowed origins, and the app settings from `config/settings.json` as parameters, and imports the tables, bucket and secrets from the data stack.
 
 ### Lambdas
 
 | Function | Image and handler | Memory | Timeout | Secrets it can read |
 | --- | --- | --- | --- | --- |
 | api | api image, `backend.api.handler.handler` | 1 GB | 29 s | Clerk, market, push |
-| planner | agents image, `backend.agents.planner.handler` | 1 GB | 900 s | Tracing, market |
+| planner | agents image, `backend.agents.planner.handler` | 1 GB | 900 s | Tracing, market, Clerk (premium status) |
 | researcher | agents image, `backend.agents.researcher.handler` | 2 GB | 240 s | Tracing, research |
 | trader | agents image, `backend.agents.trader.handler` | 2 GB | 560 s | Tracing, market, push |
 | cleanup | api image, backend.cleanup.handler.handler | 512 MB | 300 s | Clerk |
 
-Each function has its own IAM role (under `/portfolio-manager/`) with only what it needs: for example, the API role can read and write the tables, delete memory files, manage schedules in the app’s group, pass the scheduler role and invoke the planner, while the researcher role can’t touch schedules at all. The three agent roles also have `bedrock:InvokeModel` on the app’s Bedrock models (the `BedrockModels` statement), which is how the models are called without any API key. Each has its own log group with `LOG_RETENTION_DAYS` retention. The environment variables are the ones `backend/shared/config.py` reads: table and bucket names, `SECRETS_PATH` and `SECRET_NAMES` (the Parameter Store keys that function may read; its role allows exactly those), Clerk settings, schedule group, role and dead-letter queue, and the other functions’ names. The three agent functions can share a reserved concurrency (`AGENT_RESERVED_CONCURRENCY`, off by default because new accounts often have too little to reserve), and the architecture defaults to x86\_64 (`LambdaArchitecture`).
+Each function has its own IAM role (under `/portfolio-manager/`) with only what it needs: for example, the API role can read and write the tables, delete memory files, manage schedules in the app’s group, pass the scheduler role and invoke the planner, while the researcher role can’t touch schedules at all. The three agent roles also have `bedrock:InvokeModel` on the app’s Bedrock models (the `BedrockModels` statement), which is how the models are called without any API key. The statement allows the `us.` cross-Region inference profiles (`us.amazon.nova-*`, `us.openai.gpt-*`) and the models behind them in any Region, because a US profile can serve a call from us-east-1, us-east-2 or us-west-2, plus the in-Region gpt-oss and DeepSeek models in us-east-1. The roles deliberately have no `aws-marketplace` permissions, so a Lambda can never subscribe the account to a paid model by itself. Each has its own log group with `LOG_RETENTION_DAYS` retention. The environment variables are the ones `backend/shared/config.py` reads: table and bucket names, `SECRETS_PATH` and `SECRET_NAMES` (the Parameter Store keys that function may read; its role allows exactly those), Clerk settings, schedule group, role and dead-letter queue, and the other functions’ names. The three agent functions can share a reserved concurrency (`AGENT_RESERVED_CONCURRENCY`, off by default because new accounts often have too little to reserve), and the architecture defaults to x86\_64 (`LambdaArchitecture`).
 
 ### API Gateway
 
@@ -149,7 +152,7 @@ Outputs: `SiteUrl` (the custom domain if set, otherwise CloudFront), `CloudFront
 
 Secret values are read from environment variables named on the command line, never passed as arguments or printed.
 
-**`scripts/configure_clerk.py`**: creates or updates the Clerk JWT template (`portfolio-manager`, with `aud` set to `portfolio-manager-api`) through Clerk’s Backend API, and derives the issuer URL from the publishable key. You never set the template up by hand.
+**`scripts/configure_clerk.py`**: creates or updates the Clerk JWT template (`portfolio-manager`, with `aud` set to `portfolio-manager-api` and a `premium` claim copied from the user’s public metadata, `{{user.public_metadata.premium || false}}`, with a 60-second lifetime) through Clerk’s Backend API, and derives the issuer URL from the publishable key. You never set the template up by hand; locally, run it again after pulling a change to the template.
 
 **`scripts/smoke_test.py`**: after each deploy, checks that `/` and `/home` return the app page, `/api/health` returns 200 ok, and `/api/portfolio` returns a JSON 401 without a login (not HTML, which would mean the routing is wrong). It retries for about 5 minutes because a new CloudFront distribution takes a while to come up.
 
@@ -167,7 +170,7 @@ Every merge or push to `main` deploys to AWS. Pull requests and other branches o
 - **frontend**: `npm ci`, lint, type check, tests, a production build with a placeholder Clerk key, and `npm audit`.
 - **infra**: cfn-lint on the four templates, actionlint on the workflows, a syntax check of the shell scripts, and a gitleaks scan of the whole git history for committed secrets.
 
-**`deploy.yml`**: on every push to `main`, and from the **Run workflow** button. It runs `ci.yml` on the commit, then `_deploy.yml`. The button has one optional input: the exact words `I understand data will be replaced`, the only way to let a deploy replace or delete a table, the memory bucket or a secret.
+**`deploy.yml`**: on every push to `main`, and from the **Run workflow** button. It runs `ci.yml` on the commit, then `_deploy.yml`. The button has one optional input: the exact words `I understand data will be replaced`, the only way to let a deploy replace or delete a table or the memory bucket.
 
 **`_deploy.yml`**: the deploy itself, a reusable workflow (up to 2 hours):
 
@@ -176,7 +179,7 @@ Every merge or push to `main` deploys to AWS. Pull requests and other branches o
 3. Gets AWS credentials: the OIDC role if `AWS_DEPLOY_ROLE_ARN` is set, otherwise the access keys.
 4. Deploys the foundation stack, reusing an existing GitHub OIDC provider if there is one.
 5. Builds the api and agents images for the template’s architecture, tags them with the commit SHA and pushes them to ECR. If that tag already exists (a rollback or a re-run), it reuses the image instead of rebuilding. It passes the images to CloudFormation by digest.
-6. Creates or updates the Clerk JWT template and works out the issuer (`configure_clerk.py`).
+6. Creates or updates the Clerk JWT template, with its `aud` and `premium` claims, and works out the issuer (`configure_clerk.py`).
 7. Writes the API keys to Parameter Store, then deploys the data stack.
 8. Deploys the backend stack, then the frontend stack. If the site’s address changed (always on the first deploy, or after adding a domain), it updates the backend again so `CLERK_AUTHORIZED_PARTIES` has the new address.
 9. Builds the React app with the Clerk publishable key and template name, uploads `assets/` with a one-year immutable cache and everything else with `no-cache`, and clears the CloudFront cache.
@@ -190,11 +193,13 @@ Every merge or push to `main` deploys to AWS. Pull requests and other branches o
 Nothing in AWS is created by hand; you only supply settings and keys, and GitHub Actions does the rest.
 
 1. **Choose your settings** in `config/settings.json`. Worth setting before the first run: `ALARM_EMAIL` (alarms and budget alerts go nowhere without it), `MONTHLY_BUDGET_USD` (needs the email), `DAILY_RUN_CAP`, and whether to keep `ENABLE_WAF` on. Leave `STACK_PREFIX` and `AWS_REGION` as they are. A change to this file pushed to `main` starts a deploy, so commit it last, or make it in the same pull request you merge to deploy.
-2. **Create an AWS access key for the first run**: an IAM user with admin rights, because the first foundation deploy has to create IAM roles and the OIDC provider. After that, the workflow can switch to the narrow OIDC role (step 6).
+2. **Create an AWS access key for the first run**: an IAM user with admin rights, because the first foundation deploy has to create IAM roles and the OIDC provider. After that, the workflow can switch to the narrow OIDC role (step 8). On a brand-new AWS account, choose the **Paid plan** at sign-up: it gets the same $100 to $200 in credits, but the Free plan closes the account after 6 months or when credits run out, may block AWS Marketplace models such as the OpenAI ones, and can’t use CloudFront’s free flat-rate plan.
 3. **Pick the Clerk instance**: a development instance works on the `*.cloudfront.net` address and is fine for trying it. A production instance needs a domain you own: set `DOMAIN_NAME` with `HOSTED_ZONE_ID` (or `CERTIFICATE_ARN`) and add the DNS records Clerk shows. The deploy creates the JWT template in whichever instance the keys belong to.
-4. **Add the GitHub secrets** under Settings, Secrets and variables, Actions. Required: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `TAVILY_API_KEY`. Optional: `MASSIVE_API_KEY` (live prices, and runs skipped outside market hours), `PUSHOVER_TOKEN`, and `OPENAI_API_KEY` (only to send agent traces to the OpenAI Traces page). The models run on Amazon Bedrock with the Lambda roles; for OpenAI models, do the one-time subscription step in "Amazon Bedrock" in DEPLOYMENT.md.
+4. **Add the GitHub secrets** under Settings, Secrets and variables, Actions. Required: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `TAVILY_API_KEY`. Optional: `MASSIVE_API_KEY` (live prices, and runs skipped outside market hours), `PUSHOVER_TOKEN`, and `OPENAI_API_KEY` (only to send agent traces to the OpenAI Traces page). The models run on Amazon Bedrock with the Lambda roles, so there’s no model key to add.
 5. **Run the deploy**: Actions, deploy, Run workflow (or merge to `main`). The first run is the slowest because it builds both images and creates the CloudFront distribution. The run’s summary shows the site URL. If `ALARM_EMAIL` is set, confirm the subscription email from AWS.
-6. **Switch to OIDC**: set the repository variable `AWS_DEPLOY_ROLE_ARN` to the `GitHubDeployRoleArn` value from the summary, run the deploy once more to confirm it works, then delete the two `AWS_*` secrets and deactivate that access key in IAM.
-7. **Sign up on the site**, pick a style and press Run now. Follow the run on the Schedule page; if anything fails, the CloudWatch logs for the planner, researcher and trader functions have the run ID and the error.
+6. **Turn on the OpenAI models in Bedrock, once**: the default model, OpenAI GPT-6 Luna, and the other OpenAI GPT models are sold through AWS Marketplace, and the first call subscribes the account. Signed in to the AWS console as an admin, open Amazon Bedrock in us-east-1, then for each OpenAI GPT model open it in the Model catalog, read its license, and send one message in the playground. Until then, runs with those models fail with `model_auth`. Amazon, gpt-oss and DeepSeek models need no step.
+7. **Mark premium users in Clerk**: in the Clerk dashboard, open **Users**, pick the user, and under **Metadata** set **Public** to `{"premium": true}`. It applies within about a minute. Premium users may pick Amazon Nova Pro and OpenAI GPT-5.5, and any model for scheduled runs.
+8. **Switch to OIDC**: set the repository variable `AWS_DEPLOY_ROLE_ARN` to the `GitHubDeployRoleArn` value from the summary, run the deploy once more to confirm it works, then delete the two `AWS_*` secrets and deactivate that access key in IAM.
+9. **Sign up on the site**, pick a style and press Run now. Follow the run on the Schedule page; if anything fails, the CloudWatch logs for the planner, researcher and trader functions have the run ID and the error.
 
 To change a setting or a key later, update `config/settings.json` or the GitHub secret and deploy again. To go back to an earlier version, use the rollback workflow. To remove everything, run `./scripts/teardown.sh` from a machine with AWS credentials.
