@@ -13,6 +13,7 @@ from typing import Any
 
 from agents import Agent, FunctionTool, ModelSettings, function_tool
 
+from backend.agents.cancel import CancelHooks, RunCancelled
 from backend.agents.common import (
     classify_error,
     resolve_model,
@@ -158,6 +159,7 @@ async def _run_trader(
             message,
             run_config(f"{req.mode}-run", req.user_id, req.run_id),
             budget,
+            CancelHooks(repo, req.user_id, req.run_id),
         )
         tokens = total_tokens(result)
         appraisal = str(result.final_output or "").strip()[:1500]
@@ -170,6 +172,9 @@ async def _run_trader(
             duration_s=round(time.monotonic() - started, 1),
             tokens=tokens,
         )
+    except RunCancelled:
+        error_type, error = "cancelled", "the run was cancelled"
+        log.info("trader stopped: the run was cancelled")
     except TimeoutError:
         error_type, error = "timeout", f"trader timed out after {int(budget)} s"
         log.warning("trader timed out", extra={"error_type": error_type, "timeout_s": int(budget)})

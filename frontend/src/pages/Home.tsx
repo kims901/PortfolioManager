@@ -1,12 +1,14 @@
 // The dashboard: one full-width version of the reference trader panel.
 
-import { ApiError, type Holding } from "../api";
+import { useCallback, useState } from "react";
+import { ApiError, SERVER_UNREACHABLE, type Holding } from "../api";
 import heroPattern from "../assets/hero-pattern.svg";
 import { ActivityLog } from "../components/ActivityLog";
 import { Loading } from "../components/AuthGate";
 import { Heatmap } from "../components/Heatmap";
 import { Icon } from "../components/Icons";
 import { PortfolioChart } from "../components/PortfolioChart";
+import { RunOverlay } from "../components/RunOverlay";
 import { TradesList } from "../components/TradesList";
 import { money, pct, signedMoney, trend } from "../format";
 import { useActivity, usePortfolio, useRunNow, useTrades } from "../hooks";
@@ -15,15 +17,34 @@ export function RunNowButton() {
   const run = useRunNow();
   const activity = useActivity();
   const active = activity.data?.active_run;
+  const [open, setOpen] = useState(false);
+  const [runId, setRunId] = useState<string | null>(null);
+  const close = useCallback(() => setOpen(false), []);
+  const startError = run.isError ? (run.error instanceof ApiError ? run.error.message : SERVER_UNREACHABLE) : null;
+
+  const onClick = () => {
+    if (active) {
+      run.reset();
+      setRunId(active.run_id); // a run is already going: show its agents
+    } else {
+      setRunId(null);
+      run.mutate(undefined, { onSuccess: (r) => setRunId(r.run_id) });
+    }
+    setOpen(true);
+  };
+
   return (
     <div className="row">
-      <button className="btn btn-primary" disabled={!!active || run.isPending} onClick={() => run.mutate()}>
+      <button className="btn btn-primary" disabled={run.isPending} onClick={onClick}>
         {active ? `Run in progress (${active.status})` : run.isPending ? "Starting…" : "Run now"}
       </button>
-      {run.isError && (
+      {startError && !open && (
         <span className="error" role="alert">
-          {run.error instanceof ApiError ? run.error.message : "Could not start the run"}
+          {startError}
         </span>
+      )}
+      {open && (
+        <RunOverlay runId={runId} starting={run.isPending} startError={startError} onClose={close} />
       )}
     </div>
   );

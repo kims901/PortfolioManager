@@ -1,5 +1,5 @@
 /* Portfolio Manager design system.
-   A light, neutral fintech look by default, with a matching dark theme. Colors live in
+   A neutral fintech look, dark by default, with a matching light theme. Colors live in
    CSS variables so the chart (uPlot) and components follow the active theme.
    --trend-up, --trend-down, --grid and --fg-muted are read by PortfolioChart and must
    stay hex values. */
@@ -702,4 +702,104 @@ table.runs td p { margin: 6px 0 0; }
 .auth-main .site-footer-note { width: auto; }
 @media (max-width: 760px) {
   .site-footer-compact .site-footer-inner { padding: 16px 14px 22px; }
+}
+
+/* ---- Run now overlay: the three agents of a run ---- */
+
+.run-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--navy) 62%, transparent);
+  backdrop-filter: blur(3px);
+}
+.run-panel {
+  width: min(920px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  padding: 24px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+.run-panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+.run-panel-head h2 { margin: 2px 0 4px; font-size: 20px; font-weight: 650; letter-spacing: -0.01em; }
+.run-panel-head p { margin: 0; font-size: 13.5px; }
+.run-panel-actions { flex-wrap: nowrap; }
+.run-cancel-error { margin: -8px 0 16px; font-size: 13.5px; }
+
+.agent-flow {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  counter-reset: agent;
+}
+.agent-card {
+  position: relative;
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  transition: border-color 0.2s, background 0.2s, opacity 0.2s;
+}
+.agent-card + .agent-card::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: 34px;
+  width: 14px;
+  border-top: 2px dashed var(--border-strong);
+}
+.agent-card h3 { margin: 12px 0 2px; font-size: 15px; font-weight: 600; }
+.agent-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.agent-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--surface-hover);
+  color: var(--fg-muted);
+}
+.agent-role { margin: 0; font-size: 12.5px; color: var(--fg-muted); }
+.agent-model { margin: 8px 0 0; font-size: 12px; color: var(--fg-dim); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.agent-detail { margin: 10px 0 0; font-size: 13px; line-height: 1.45; color: var(--fg); overflow-wrap: anywhere; }
+.agent-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: agent-blink 1s ease-in-out infinite; }
+
+.agent-card[data-state="waiting"], .agent-card[data-state="skipped"] { opacity: 0.62; }
+.agent-card[data-state="cancelled"] { border-color: var(--warn-border); background: var(--warn-soft); }
+.agent-card[data-state="cancelled"] .agent-icon { background: var(--warn-border); color: var(--warn-fg); }
+.agent-card[data-state="working"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  animation: agent-pulse 1.8s ease-in-out infinite;
+}
+.agent-card[data-state="working"] .agent-icon { background: var(--accent); color: var(--accent-fg); }
+.agent-card[data-state="done"] { border-color: color-mix(in srgb, var(--trend-up) 45%, var(--border)); }
+.agent-card[data-state="done"] .agent-icon { background: var(--up-soft); color: var(--up-strong); }
+.agent-card[data-state="failed"] { border-color: var(--trend-down); background: var(--down-soft); }
+.agent-card[data-state="failed"] .agent-icon { background: var(--trend-down); color: #fff; }
+
+@keyframes agent-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); }
+  50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 0%, transparent); }
+}
+@keyframes agent-blink { 50% { opacity: 0.25; } }
+
+@media (max-width: 760px) {
+  .agent-flow { grid-template-columns: 1fr; }
+  .agent-card + .agent-card::before { left: 34px; top: -14px; width: 0; height: 14px; border-top: none; border-left: 2px dashed var(--border-strong); }
+  .run-panel { padding: 18px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-card[data-state="working"], .agent-dot { animation: none; }
 }

@@ -194,6 +194,62 @@ def test_run_now_returns_immediately_with_run_id(client, repo):
     assert client.get("/api/activity", headers=auth()).json()["active_run"]["run_id"] == run_id
 
 
+def test_run_now_says_when_the_market_is_closed(client, repo, prices):
+    onboard(client)
+    prices.source = "massive"  # live prices: NYSE hours apply
+    with (
+        mock.patch.object(app_module, "is_market_open", return_value=False),
+        mock.patch.object(app_module, "next_open", return_value="2026-12-28T14:30:00+00:00"),
+        mock.patch.object(app_module, "invoke_async") as invoke,
+    ):
+        r = client.post("/api/runs", headers=auth())
+    assert r.status_code == 409
+    assert r.json()["detail"].startswith("The market is closed")
+    assert "Monday, Dec 28 at 9:30 AM New York time" in r.json()["detail"]
+    invoke.assert_not_called()
+    assert repo.list_runs("user_alice") == []
+
+
+def test_a_run_shows_which_agent_is_working(client, repo):
+    onboard(client)
+    with mock.patch.object(app_module, "invoke_async"):
+        run_id = client.post("/api/runs", headers=auth()).json()["run_id"]
+    repo.update_run("user_alice", run_id, status="running", agent="researcher")
+    assert client.get(f"/api/runs/{run_id}", headers=auth()).json()["agent"] == "researcher"
+
+
+def test_a_run_that_never_finished_does_not_block_run_now(client, repo):
+    onboard(client)
+    repo.put_run("user_alice", "r-0001-old", status="running", started_at="2026-01-02T15:00:00.000000Z")
+    assert client.get("/api/activity", headers=auth()).json()["active_run"] is None
+    with mock.patch.object(app_module, "invoke_async"):
+        r = client.post("/api/runs", headers=auth())
+    assert r.status_code == 202
+    old = repo.get_run("user_alice", "r-0001-old")
+    assert old["status"] == "failed" and old["error_type"] == "stale"
+
+
+def test_cancel_a_running_run_frees_run_now(client, repo):
+    from backend.shared.limits import Locks
+
+    onboard(client)
+    with mock.patch.object(app_module, "invoke_async"):
+        run_id = client.post("/api/runs", headers=auth()).json()["run_id"]
+    repo.update_run("user_alice", run_id, status="running", agent="researcher")
+    Locks(repo).acquire("user_alice", "run", run_id, 600)
+
+    assert client.post(f"/api/runs/{run_id}/cancel", headers=auth("user_bob")).status_code == 404
+    r = client.post(f"/api/runs/{run_id}/cancel", headers=auth())
+    assert r.status_code == 200 and r.json()["status"] == "cancelled" and r.json()["agent"] == "researcher"
+    run = repo.get_run("user_alice", run_id)
+    assert run["cancel_requested"] is True and run["error_type"] == "cancelled"
+    assert Locks(repo).holder("user_alice", "run") is None
+    assert client.get("/api/activity", headers=auth()).json()["active_run"] is None
+    assert client.post(f"/api/runs/{run_id}/cancel", headers=auth()).status_code == 409  # already over
+    with mock.patch.object(app_module, "invoke_async"):
+        assert client.post("/api/runs", headers=auth()).status_code == 202
+
+
 def test_run_now_requires_a_style(client):
     client.post("/api/me", headers=auth())
     assert client.post("/api/runs", headers=auth()).status_code == 409

@@ -14,8 +14,10 @@ from __future__ import annotations
 import logging
 import secrets
 import time
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -45,11 +47,11 @@ from backend.shared.config import (
 )
 from backend.shared.db import AccountMissing, Repository, new_id
 from backend.shared.invoke import invoke_async
-from backend.shared.limits import LimitExceeded, Locks, RateLimiter
+from backend.shared.limits import RUN_LOCK_SECONDS, LimitExceeded, Locks, RateLimiter
 from backend.shared.market_data import PriceService
 from backend.shared.market_hours import is_market_open, next_open
 from backend.shared.memory_store import MemoryStore
-from backend.shared.money import iso, money
+from backend.shared.money import iso, money, utc_now
 from backend.shared.observability import emit_metric, log_context, new_span_id, setup_logging
 from backend.shared.plans import is_premium
 from backend.shared.schedules import PRESETS, ScheduleConfig, ScheduleManager
@@ -66,6 +68,7 @@ LOG_COLORS = {
 }
 DEFAULT_LOG_COLOR = "#87CEEB"
 ACTIVE_STATUSES = {"queued", "running"}
+STALE_RUN_SECONDS = RUN_LOCK_SECONDS + 5 * 60  # longer than the run lock, which outlives any run
 
 log = setup_logging()
 app = FastAPI(title="Portfolio Manager API", docs_url=None, redoc_url=None, openapi_url=None)
@@ -128,11 +131,37 @@ def _num(value: Any) -> float | None:
     return float(value) if value is not None else None
 
 
+def _is_stale(run: dict[str, Any], now: datetime | None = None) -> bool:
+    """A queued or running run with no progress for longer than any run can take: its worker died
+    (a Lambda timeout, or the local server stopped). Its lock has expired, so it blocks nothing."""
+    stamp = run.get("started_at") or run.get("queued_at") or run.get("created_at")
+    try:
+        started = datetime.fromisoformat(str(stamp))
+    except ValueError:
+        return False
+    return ((now or utc_now()) - started).total_seconds() > STALE_RUN_SECONDS
+
+
 def _active_run(repo: Repository, user_id: str) -> dict[str, Any] | None:
     for run in repo.list_runs(user_id, limit=3):
-        if run.get("status") in ACTIVE_STATUSES:
+        if run.get("status") in ACTIVE_STATUSES and not _is_stale(run):
             return {"run_id": run["run_id"], "status": run["status"], "mode": run.get("mode")}
     return None
+
+
+def _close_stale_runs(repo: Repository, user_id: str) -> None:
+    """Mark runs that never finished as failed, so the history stops showing them as in progress."""
+    for run in repo.list_runs(user_id, limit=3):
+        if run.get("status") in ACTIVE_STATUSES and _is_stale(run):
+            log.warning("closing a run that never finished", extra={"run_id": run["run_id"]})
+            repo.update_run(
+                user_id,
+                run["run_id"],
+                status="failed",
+                finished_at=iso(),
+                error="The run stopped without finishing (no update for 20 minutes).",
+                error_type="stale",
+            )
 
 
 # ----------------------------------------------------------------------------- public
@@ -298,13 +327,18 @@ def run_now(
     repo: Repository = Depends(get_repo),
     limiter: RateLimiter = Depends(get_limiter),
     settings: Settings = Depends(get_app_settings),
+    prices: PriceService = Depends(get_prices),
 ) -> dict[str, Any]:
     """Starts a run and returns at once with its ID. The Planner does the work."""
     account = repo.get_account(user.user_id)
     if not account.get("onboarded"):
         raise HTTPException(status_code=409, detail="Pick a starting style first")
+    _close_stale_runs(repo, user.user_id)
     if Locks(repo).holder(user.user_id, "run") or _active_run(repo, user.user_id):
         raise HTTPException(status_code=409, detail="A run is already in progress")
+    # The Planner would skip the run at once, so say why here instead of starting it.
+    if not settings.run_even_when_market_is_closed and not is_market_open(prices.source == "simulator"):
+        raise HTTPException(status_code=409, detail=_market_closed_detail())
     limiter.check(user.user_id, "run_now")
     if limiter.runs_today(user.user_id) >= settings.daily_run_cap:
         raise LimitExceeded(f"Daily limit of {settings.daily_run_cap} agent runs reached.", retry_after=3600)
@@ -321,10 +355,25 @@ def run_now(
     return {"run_id": run_id, "status": "queued"}
 
 
+def _market_closed_detail() -> str:
+    """Why Run now can't start with live prices outside NYSE hours, with the next open in New York time."""
+    text = "The market is closed, so the trader can't trade with live prices now."
+    opens = next_open()
+    if opens:
+        try:
+            when = datetime.fromisoformat(opens).astimezone(ZoneInfo("America/New_York"))
+            hour = when.strftime("%I:%M %p").lstrip("0")
+            text += f" It opens {when.strftime('%A, %b')} {when.day} at {hour} New York time."
+        except ValueError:
+            pass
+    return text
+
+
 def _run_view(run: dict[str, Any]) -> dict[str, Any]:
     keys = (
         "run_id",
         "status",
+        "agent",
         "mode",
         "trigger",
         "model",
@@ -365,6 +414,31 @@ def run_detail(run_id: str, user: Principal = Depends(current_user), repo: Repos
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")
     return _run_view(run)
+
+
+@app.post("/api/runs/{run_id}/cancel")
+def cancel_run(run_id: str, user: Principal = Depends(current_user), repo: Repository = Depends(get_repo)) -> Any:
+    """Stops a queued or running run. The run is marked cancelled and its lock freed at once, so
+    Run now works again; the agents stop at their next model or tool call (``agents/cancel.py``)."""
+    run = repo.get_run(user.user_id, run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Run not found")
+    if run.get("status") not in ACTIVE_STATUSES:
+        raise HTTPException(status_code=409, detail="This run has already finished")
+    with log_context(run_id=run_id):
+        repo.update_run(
+            user.user_id,
+            run_id,
+            status="cancelled",
+            cancel_requested=True,
+            finished_at=iso(),
+            error="You cancelled this run.",
+            error_type="cancelled",
+        )
+        Locks(repo).release(user.user_id, "run", run_id)
+        repo.write_log(user.user_id, "trace", "Run cancelled", run_id=run_id)
+        log.info("run cancelled by the user")
+    return _run_view(repo.get_run(user.user_id, run_id) or run)
 
 
 # ----------------------------------------------------------------------------- plans

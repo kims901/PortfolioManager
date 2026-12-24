@@ -58,7 +58,7 @@ The files are in reading order: build config, then the entry point and routing, 
 
 **`eslint.config.js`**: flat config with the recommended JavaScript and TypeScript rules plus the React hooks rules. `rules-of-hooks` is an error and `exhaustive-deps` is a warning.
 
-**`index.html`**: the one HTML page. It has an empty `<div id="root">`, loads `/src/main.tsx` as a module, and starts with `data-theme="light"` on `<html>` so the page doesn’t flash before the saved theme is applied.
+**`index.html`**: the one HTML page. It has an empty `<div id="root">`, loads `/src/main.tsx` as a module, and starts with `data-theme="dark"` on `<html>` so the page doesn’t flash before the saved theme is applied.
 
 **`.env.example`**: copy it to `frontend/.env.local`. It holds two public values, not secrets: `VITE_CLERK_PUBLISHABLE_KEY` (your Clerk instance’s `pk_test_` or `pk_live_` key) and `VITE_CLERK_JWT_TEMPLATE` (the name of the Clerk JWT template, default `portfolio-manager`). Anything named `VITE_*` is baked into the JavaScript at build time, so changing it means rebuilding. In AWS the deploy workflow sets both from GitHub secrets before `npm run build`.
 
@@ -103,13 +103,15 @@ This is a client-side guard for a good experience only. The real protection is t
 | `useRuns` | `GET /api/runs?limit=20` | Every 3 s while a run is active |
 | `useStrategy`, `useSchedule`, `useSettings` | `GET /api/strategy`, `/api/schedule`, `/api/settings` | On load and after related saves |
 | `useRunNow` | `POST /api/runs` | Invalidates activity, runs and portfolio |
+| `useRun` | `GET /api/runs/{id}` | Polls every 2 s until the run ends, then refreshes the dashboard data (for the Run now overlay) |
+| `useCancelRun` | `POST /api/runs/{id}/cancel` | Puts the cancelled run in the cache and invalidates activity, runs, portfolio and trades |
 | `useSaveSchedule`, `useDeleteSchedule` | `PUT` and `DELETE /api/schedule` | Invalidates schedule |
 
 The polling design is worth noticing: the app is quiet when nothing is running, and switches to 3-second polling of activity the moment the backend reports an `active_run`, then stops when the run ends. That keeps API Gateway and Lambda costs low. `useRuns` calls `useActivity` inside itself to know whether to poll; both share the `activity` cache key, so it doesn’t double the requests. To change the cadence, edit `PORTFOLIO_REFRESH_MS` and `ACTIVITY_POLL_MS` at the top.
 
 **`src/format.ts`**: small display helpers: `money` (USD with a chosen number of decimals, “n/a” for null), `signedMoney` (+$250 or -$250), `pct` (+2.50%), `trend` (“up” or “down”, used as a CSS hook), and `localTime` and `clockTime` (ISO timestamps shown in the browser’s own time zone).
 
-**`src/theme.ts`**: light and dark mode. `applyTheme` sets `data-theme` on `<html>` and fires a `themechange` window event; `toggleTheme` flips it and saves the choice in `localStorage` under `portfolio-manager-theme`. The CSS reacts to the attribute, and the chart listens for the event to redraw with the new colors.
+**`src/theme.ts`**: light and dark mode. Dark is the default until the user picks one. `applyTheme` sets `data-theme` on `<html>` and fires a `themechange` window event; `toggleTheme` flips it and saves the choice in `localStorage` under `portfolio-manager-theme`. The CSS reacts to the attribute, and the chart listens for the event to redraw with the new colors.
 
 ### 4. Pages
 
@@ -121,7 +123,7 @@ Each page follows the same pattern: call one or more hooks, show `Loading` while
 
 **`src/pages/Home.tsx`**: the dashboard at `/home`, and the biggest page. It uses `usePortfolio`, `useTrades` and `useActivity` and lays out, top to bottom:
 
-- A header with `RunNowButton` (exported, also used on Schedule). The button posts to `/api/runs` and is disabled while `activity.active_run` is set, showing the run’s status instead.
+- A header with `RunNowButton` (exported, also used on Schedule). The button posts to `/api/runs` and opens `RunOverlay`, which shows the Planner, Researcher and Trader as three cards (waiting, working, done, failed or skipped) from the run's `status` and `agent` fields. If the run can't start, the overlay shows the API's reason (for example that the market is closed) or that the backend can't be reached. While a run is active the button shows its status, and clicking it opens the overlay for that run. While the run works, the overlay has a Cancel run button; a cancelled run shows the agent where it stopped as Cancelled and the rest as Skipped.
 - A hero card: portfolio value, P/L against the fixed $10,000 start (`STARTING_CASH`), next run mode, strategy version, and market source.
 - Four stat tiles: cash, invested (summed from holdings), number of positions, and the trader and researcher models.
 - `PortfolioChart` (value over time) beside `Allocation`, a horizontal stacked bar plus legend computed here from holdings and cash.
