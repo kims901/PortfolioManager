@@ -215,13 +215,20 @@ Resources:
                   - !GetAtt ResearcherFunction.Arn
                   - !GetAtt TraderFunction.Arn
               - Effect: Allow
+                Sid: BedrockModels
+                Action: bedrock:InvokeModel
+                Resource:
+                  # The models in backend/shared/config.py MODEL_OPTIONS. A "us." inference profile
+                  # can route each call to any US Region, so the model ARNs use a Region wildcard.
+                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.amazon.nova-*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.openai.gpt-*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/openai.gpt-*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/deepseek.*"
+              - Effect: Allow
                 Action: ssm:GetParameters
                 Resource:
                   - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/OPENAI_API_KEY"
-                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/DEEPSEEK_API_KEY"
-                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/GOOGLE_API_KEY"
-                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/GROK_API_KEY"
-                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/OPENROUTER_API_KEY"
                   - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/MASSIVE_API_KEY"
               - Effect: Allow
                 Action: kms:Decrypt
@@ -271,13 +278,20 @@ Resources:
                     - Arn:
                         Fn::ImportValue: !Sub "${DataStackName}-MemoryBucketArn"
               - Effect: Allow
+                Sid: BedrockModels
+                Action: bedrock:InvokeModel
+                Resource:
+                  # The models in backend/shared/config.py MODEL_OPTIONS. A "us." inference profile
+                  # can route each call to any US Region, so the model ARNs use a Region wildcard.
+                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.amazon.nova-*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.openai.gpt-*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/openai.gpt-*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/deepseek.*"
+              - Effect: Allow
                 Action: ssm:GetParameters
                 Resource:
                   - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/OPENAI_API_KEY"
-                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/DEEPSEEK_API_KEY"
-                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/GOOGLE_API_KEY"
-                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/GROK_API_KEY"
-                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/OPENROUTER_API_KEY"
                   - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/TAVILY_API_KEY"
               - Effect: Allow
                 Action: kms:Decrypt
@@ -330,13 +344,20 @@ Resources:
                 Resource:
                   - !GetAtt ResearcherFunction.Arn
               - Effect: Allow
+                Sid: BedrockModels
+                Action: bedrock:InvokeModel
+                Resource:
+                  # The models in backend/shared/config.py MODEL_OPTIONS. A "us." inference profile
+                  # can route each call to any US Region, so the model ARNs use a Region wildcard.
+                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.amazon.nova-*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.openai.gpt-*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/openai.gpt-*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/deepseek.*"
+              - Effect: Allow
                 Action: ssm:GetParameters
                 Resource:
                   - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/OPENAI_API_KEY"
-                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/DEEPSEEK_API_KEY"
-                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/GOOGLE_API_KEY"
-                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/GROK_API_KEY"
-                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/OPENROUTER_API_KEY"
                   - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/MASSIVE_API_KEY"
                   - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/PUSHOVER_TOKEN"
               - Effect: Allow
@@ -517,7 +538,7 @@ Resources:
           TRADER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-trader"
           PLANNER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-planner"
           SECRETS_PATH: !Ref SecretsPath
-          SECRET_NAMES: OPENAI_API_KEY,DEEPSEEK_API_KEY,GOOGLE_API_KEY,GROK_API_KEY,OPENROUTER_API_KEY,MASSIVE_API_KEY
+          SECRET_NAMES: OPENAI_API_KEY,MASSIVE_API_KEY
 
 
   ResearcherLogGroup:
@@ -565,7 +586,7 @@ Resources:
           TRADER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-trader"
           PLANNER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-planner"
           SECRETS_PATH: !Ref SecretsPath
-          SECRET_NAMES: OPENAI_API_KEY,DEEPSEEK_API_KEY,GOOGLE_API_KEY,GROK_API_KEY,OPENROUTER_API_KEY,TAVILY_API_KEY
+          SECRET_NAMES: OPENAI_API_KEY,TAVILY_API_KEY
 
 
   TraderLogGroup:
@@ -613,7 +634,7 @@ Resources:
           TRADER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-trader"
           PLANNER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-planner"
           SECRETS_PATH: !Ref SecretsPath
-          SECRET_NAMES: OPENAI_API_KEY,DEEPSEEK_API_KEY,GOOGLE_API_KEY,GROK_API_KEY,OPENROUTER_API_KEY,MASSIVE_API_KEY,PUSHOVER_TOKEN
+          SECRET_NAMES: OPENAI_API_KEY,MASSIVE_API_KEY,PUSHOVER_TOKEN
 
 
   CleanupLogGroup:

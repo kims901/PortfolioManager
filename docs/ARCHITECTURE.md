@@ -24,7 +24,8 @@ flowchart LR
   MEM[(S3 memory bucket<br/>memory/user_id/memory.db)]
   SM[(Parameter Store<br/>API keys, SecureString)]
   CLERK[Clerk]
-  EXT[OpenAI and other models<br/>Tavily, Massive, Pushover]
+  BR[Amazon Bedrock<br/>Nova, OpenAI GPT, DeepSeek]
+  EXT[Tavily, Massive, Pushover]
 
   SPA -->|HTTPS| CF
   CF -->|/*| FN --> S3site
@@ -41,6 +42,7 @@ flowchart LR
   RS --> MEM
   CL -->|is the user gone?| CLERK
   PL & RS & TR & API & CL --> SM
+  RS & TR & PL --> BR
   RS & TR & PL --> EXT
 ```
 
@@ -53,7 +55,7 @@ flowchart LR
    It reads the next mode (`trade` or `rebalance`) from DynamoDB.
 3. Code calculates the performance facts: realized and unrealized profit per position, win rate,
    total return, return since the last strategy change, and recent trade rationales.
-4. One small LLM call (`gpt-5.4-mini`) picks the research focus (`ResearchFocus`).
+4. One small LLM call (Amazon Nova 2 Lite on Bedrock) picks the research focus (`ResearchFocus`).
 5. The Planner invokes the **Researcher** Lambda, which locks the user's memory, downloads it to a
    fresh `/tmp` folder, runs Fetch, Tavily and Memory MCP servers, returns a `ResearchBrief`
    with sources and dates, checkpoints and uploads the database with a conditional write, and
@@ -73,7 +75,7 @@ keeps a safety margin so it can always save a final status.
 
 | Agent | Model | Sees | Tools |
 |---|---|---|---|
-| Planner (focus only) | gpt-5.4-mini | strategy, performance facts, mode | none |
+| Planner (focus only) | Amazon Nova 2 Lite | strategy, performance facts, mode | none |
 | Researcher | the user's model | the research request | Fetch (safe), Tavily `tavily_search`, Memory (libSQL knowledge graph) |
 | Trader | the user's model | strategy, performance facts, brief | Accounts, Push, Market Data (Massive's server or the simulator), Researcher (max 2) |
 
@@ -135,8 +137,8 @@ short hash (`user`), and prompts and model output are never logged.
   trader step that asked for the research.
 - **Agent internals.** A trace processor writes one line per finished agent turn, model call
   (with tokens), tool call and MCP tool listing, with its duration and any error. The same
-  events still go to the user's activity log, and to the OpenAI Traces page, where all traces of
-  one run share the run ID as their group.
+  events still go to the user's activity log, and, when an `OPENAI_API_KEY` is set, to the
+  OpenAI Traces page, where all traces of one run share the run ID as their group.
 - **API requests.** Each request gets API Gateway's request ID (returned as `X-Request-ID`) and
   one access line with route, status, duration and user hash. An unexpected error is logged with
   its traceback and answered with a plain 500 that names the request ID.

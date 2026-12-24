@@ -13,17 +13,36 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-DEFAULT_MODEL = "gpt-5.4-mini"
-PLANNER_MODEL = "gpt-5.4-mini"
+
+@dataclass(frozen=True)
+class ModelOption:
+    """One model a user can pick. All of them run on Amazon Bedrock through the Converse API.
+
+    id is what the app stores on an account; bedrock_id is the Bedrock model or inference
+    profile ID (a "us." prefix is a US cross-Region inference profile, which keeps requests
+    in US Regions)."""
+
+    id: str
+    label: str
+    provider: str
+    bedrock_id: str
+    max_tokens: int = 8000  # per model call; includes reasoning tokens for OpenAI models
+
+
+MODEL_OPTIONS: tuple[ModelOption, ...] = (
+    ModelOption("amazon.nova-2-lite", "Amazon Nova 2 Lite", "Amazon", "us.amazon.nova-2-lite-v1:0"),
+    ModelOption("amazon.nova-pro", "Amazon Nova Pro", "Amazon", "us.amazon.nova-pro-v1:0"),
+    ModelOption("openai.gpt-5.6-luna", "OpenAI GPT-5.6 Luna", "OpenAI", "us.openai.gpt-5.6-luna", 16000),
+    ModelOption("openai.gpt-5.5", "OpenAI GPT-5.5", "OpenAI", "us.openai.gpt-5.5", 16000),
+    ModelOption("deepseek.v3.2", "DeepSeek V3.2", "DeepSeek", "deepseek.v3.2"),
+)
+MODELS_BY_ID = {m.id: m for m in MODEL_OPTIONS}
+DEFAULT_MODEL = "amazon.nova-2-lite"
+PLANNER_MODEL = "amazon.nova-2-lite"
 # The models a user may pick in /settings when USE_MANY_MODELS is true.
-SELECTABLE_MODELS = ["gpt-5.4-mini", "gpt-5.5", "deepseek-v4-flash", "gemini-3.5-flash", "grok-4.3"]
-MODEL_LABELS = {
-    "gpt-5.4-mini": "GPT 5.4 mini",
-    "gpt-5.5": "GPT 5.5",
-    "deepseek-v4-flash": "DeepSeek V4 Flash",
-    "gemini-3.5-flash": "Gemini 3.5 Flash",
-    "grok-4.3": "Grok 4.3",
-}
+SELECTABLE_MODELS = [m.id for m in MODEL_OPTIONS]
+MODEL_LABELS = {m.id: m.label for m in MODEL_OPTIONS}
+MODEL_PROVIDERS = {m.id: m.provider for m in MODEL_OPTIONS}
 
 INITIAL_BALANCE = "10000"
 SPREAD = "0.002"
@@ -81,6 +100,8 @@ def load_dotenv_if_local() -> None:
 @dataclass(frozen=True)
 class Settings:
     region: str = "us-east-1"
+    bedrock_region: str = "us-east-1"  # Region that receives Bedrock calls (cross-Region profiles start here)
+    bedrock_profile: str = ""  # local runs only: AWS profile for Bedrock (the local server fakes other credentials)
     local_mode: bool = False
     run_every_n_minutes: int = 60
     run_even_when_market_is_closed: bool = False
@@ -132,6 +153,9 @@ def get_settings() -> Settings:
     load_dotenv_if_local()
     return Settings(
         region=os.getenv("AWS_REGION", os.getenv("AWS_DEFAULT_REGION", "us-east-1")),
+        bedrock_region=os.getenv("BEDROCK_REGION")
+        or os.getenv("AWS_REGION", os.getenv("AWS_DEFAULT_REGION", "us-east-1")),
+        bedrock_profile=os.getenv("BEDROCK_AWS_PROFILE", "").strip(),
         local_mode=_bool("LOCAL_MODE", False),
         run_every_n_minutes=max(MIN_SCHEDULE_MINUTES, _int("RUN_EVERY_N_MINUTES", 60)),
         run_even_when_market_is_closed=_bool("RUN_EVEN_WHEN_MARKET_IS_CLOSED", False),

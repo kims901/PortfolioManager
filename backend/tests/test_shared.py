@@ -334,8 +334,8 @@ async def test_followup_research_is_capped_and_never_overlapping():
         user_id="user_a",
         run_id="r-1",
         mode="trade",
-        model="gpt-5.4-mini",
-        researcher_model="gpt-5.4-mini",
+        model="amazon.nova-2-lite",
+        researcher_model="amazon.nova-2-lite",
         brief=ResearchBrief(summary="s", as_of="now"),
         deadline_epoch=_time.time() + 900,
     )

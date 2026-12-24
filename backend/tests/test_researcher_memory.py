@@ -51,7 +51,7 @@ async def test_researcher_saves_and_reloads_memory(repo, monkeypatch):
     common.set_model_override(lambda _role, _name: model)
     try:
         store = MemoryStore(repo)
-        req = ResearchRequest(user_id="user_mem", run_id="r-1", request="Look at AAPL", model="gpt-5.4-mini")
+        req = ResearchRequest(user_id="user_mem", run_id="r-1", request="Look at AAPL", model="amazon.nova-2-lite")
         first = await researcher.research(req, repo, store)
         assert first.ok, first.error
         s3 = boto3.client("s3", region_name="us-east-1")

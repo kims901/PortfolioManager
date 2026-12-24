@@ -100,12 +100,12 @@ The third stack, `portfolio-manager-backend`, about 960 lines. It takes the two 
 | Function | Image and handler | Memory | Timeout | Secrets it can read |
 | --- | --- | --- | --- | --- |
 | api | api image, `backend.api.handler.handler` | 1 GB | 29 s | Clerk, market, push |
-| planner | agents image, `backend.agents.planner.handler` | 1 GB | 900 s | Models, market |
-| researcher | agents image, `backend.agents.researcher.handler` | 2 GB | 240 s | Models, research |
-| trader | agents image, `backend.agents.trader.handler` | 2 GB | 560 s | Models, market, push |
+| planner | agents image, `backend.agents.planner.handler` | 1 GB | 900 s | Tracing, market |
+| researcher | agents image, `backend.agents.researcher.handler` | 2 GB | 240 s | Tracing, research |
+| trader | agents image, `backend.agents.trader.handler` | 2 GB | 560 s | Tracing, market, push |
 | cleanup | api image, backend.cleanup.handler.handler | 512 MB | 300 s | Clerk |
 
-Each function has its own IAM role (under `/portfolio-manager/`) with only what it needs: for example, the API role can read and write the tables, delete memory files, manage schedules in the app’s group, pass the scheduler role and invoke the planner, while the researcher role can’t touch schedules at all. Each has its own log group with `LOG_RETENTION_DAYS` retention. The environment variables are the ones `backend/shared/config.py` reads: table and bucket names, `SECRETS_PATH` and `SECRET_NAMES` (the Parameter Store keys that function may read; its role allows exactly those), Clerk settings, schedule group, role and dead-letter queue, and the other functions’ names. The three agent functions can share a reserved concurrency (`AGENT_RESERVED_CONCURRENCY`, off by default because new accounts often have too little to reserve), and the architecture defaults to x86\_64 (`LambdaArchitecture`).
+Each function has its own IAM role (under `/portfolio-manager/`) with only what it needs: for example, the API role can read and write the tables, delete memory files, manage schedules in the app’s group, pass the scheduler role and invoke the planner, while the researcher role can’t touch schedules at all. The three agent roles also have `bedrock:InvokeModel` on the app’s Bedrock models (the `BedrockModels` statement), which is how the models are called without any API key. Each has its own log group with `LOG_RETENTION_DAYS` retention. The environment variables are the ones `backend/shared/config.py` reads: table and bucket names, `SECRETS_PATH` and `SECRET_NAMES` (the Parameter Store keys that function may read; its role allows exactly those), Clerk settings, schedule group, role and dead-letter queue, and the other functions’ names. The three agent functions can share a reserved concurrency (`AGENT_RESERVED_CONCURRENCY`, off by default because new accounts often have too little to reserve), and the architecture defaults to x86\_64 (`LambdaArchitecture`).
 
 ### API Gateway
 
@@ -171,7 +171,7 @@ Every merge or push to `main` deploys to AWS. Pull requests and other branches o
 
 **`_deploy.yml`**: the deploy itself, a reusable workflow (up to 2 hours):
 
-1. Checks the required secrets and names any that are missing: `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `OPENAI_API_KEY`, `TAVILY_API_KEY`, and `AWS_ACCESS_KEY_ID` with `AWS_SECRET_ACCESS_KEY` unless the `AWS_DEPLOY_ROLE_ARN` variable is set.
+1. Checks the required secrets and names any that are missing: `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `TAVILY_API_KEY`, and `AWS_ACCESS_KEY_ID` with `AWS_SECRET_ACCESS_KEY` unless the `AWS_DEPLOY_ROLE_ARN` variable is set.
 2. Reads `config/settings.json` and the Lambda architecture.
 3. Gets AWS credentials: the OIDC role if `AWS_DEPLOY_ROLE_ARN` is set, otherwise the access keys.
 4. Deploys the foundation stack, reusing an existing GitHub OIDC provider if there is one.
@@ -192,7 +192,7 @@ Nothing in AWS is created by hand; you only supply settings and keys, and GitHub
 1. **Choose your settings** in `config/settings.json`. Worth setting before the first run: `ALARM_EMAIL` (alarms and budget alerts go nowhere without it), `MONTHLY_BUDGET_USD` (needs the email), `DAILY_RUN_CAP`, and whether to keep `ENABLE_WAF` on. Leave `STACK_PREFIX` and `AWS_REGION` as they are. A change to this file pushed to `main` starts a deploy, so commit it last, or make it in the same pull request you merge to deploy.
 2. **Create an AWS access key for the first run**: an IAM user with admin rights, because the first foundation deploy has to create IAM roles and the OIDC provider. After that, the workflow can switch to the narrow OIDC role (step 6).
 3. **Pick the Clerk instance**: a development instance works on the `*.cloudfront.net` address and is fine for trying it. A production instance needs a domain you own: set `DOMAIN_NAME` with `HOSTED_ZONE_ID` (or `CERTIFICATE_ARN`) and add the DNS records Clerk shows. The deploy creates the JWT template in whichever instance the keys belong to.
-4. **Add the GitHub secrets** under Settings, Secrets and variables, Actions. Required: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `OPENAI_API_KEY`, `TAVILY_API_KEY`. Optional: `MASSIVE_API_KEY` (live prices, and runs skipped outside market hours), `PUSHOVER_TOKEN`, and `DEEPSEEK_API_KEY`, `GOOGLE_API_KEY`, `GROK_API_KEY`, `OPENROUTER_API_KEY` for `USE_MANY_MODELS`.
+4. **Add the GitHub secrets** under Settings, Secrets and variables, Actions. Required: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `TAVILY_API_KEY`. Optional: `MASSIVE_API_KEY` (live prices, and runs skipped outside market hours), `PUSHOVER_TOKEN`, and `OPENAI_API_KEY` (only to send agent traces to the OpenAI Traces page). The models run on Amazon Bedrock with the Lambda roles; for OpenAI models, do the one-time subscription step in "Amazon Bedrock" in DEPLOYMENT.md.
 5. **Run the deploy**: Actions, deploy, Run workflow (or merge to `main`). The first run is the slowest because it builds both images and creates the CloudFront distribution. The run’s summary shows the site URL. If `ALARM_EMAIL` is set, confirm the subscription email from AWS.
 6. **Switch to OIDC**: set the repository variable `AWS_DEPLOY_ROLE_ARN` to the `GitHubDeployRoleArn` value from the summary, run the deploy once more to confirm it works, then delete the two `AWS_*` secrets and deactivate that access key in IAM.
 7. **Sign up on the site**, pick a style and press Run now. Follow the run on the Schedule page; if anything fails, the CloudWatch logs for the planner, researcher and trader functions have the run ID and the error.

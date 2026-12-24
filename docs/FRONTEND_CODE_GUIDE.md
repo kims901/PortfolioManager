@@ -142,7 +142,7 @@ All numbers come straight from the backend; the page only sorts, sums and format
 **`src/pages/Settings.tsx`**: `/settings`. Three areas, all on `useSettings` and `PUT /api/settings`:
 
 - Notifications: a Pushover user key. Saving an empty value turns notifications off. The saved key is never sent back; the page only shows whether one is set.
-- Models: two dropdowns, trader and researcher, each saving immediately on change. They’re disabled when the backend says `use_many_models` is false (the `USE_MANY_MODELS` setting).
+- Models: two dropdowns, trader and researcher, grouped by provider (Amazon, OpenAI, DeepSeek), each saving immediately on change. They’re disabled when the backend says `use_many_models` is false (the `USE_MANY_MODELS` setting).
 - `ConfirmAction`, a reusable danger card that only enables its button once you type the exact word. Reset posts to `/api/account/reset` with `{confirm: "RESET"}`; Delete calls `DELETE /api/account` with `{confirm: "DELETE"}` and then signs the user out of Clerk. The backend checks the same words.
 
 ### 5. Shared components

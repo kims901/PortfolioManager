@@ -14,8 +14,8 @@ vi.mock("@clerk/react", () => ({
 }));
 
 const portfolio = {
-  onboarded: true, style: "patience", model: "gpt-5.4-mini", model_label: "GPT 5.4 mini", researcher_model: "grok-4.3",
-  researcher_model_label: "Grok 4.3", cash: 9000,
+  onboarded: true, style: "patience", model: "amazon.nova-2-lite", model_label: "Amazon Nova 2 Lite", researcher_model: "deepseek.v3.2",
+  researcher_model_label: "DeepSeek V3.2", cash: 9000,
   portfolio_value: 10250, pnl: 250, total_return_pct: 2.5,
   holdings: [{ symbol: "AAPL", quantity: 5, price: 250, avg_cost: 200, cost: 1000, market_value: 1250, unrealized_pnl: 250 }],
   prices_unavailable: [], time_series: [{ t: "2026-12-22T15:00:00Z", value: 10000 }], strategy: "Buy quality.",
@@ -82,7 +82,7 @@ describe("dashboard", () => {
     expect(await screen.findByText("$10,250")).toBeInTheDocument();
     expect(screen.getByText("+$250")).toBeInTheDocument();
     expect(screen.getByText("+2.50%")).toBeInTheDocument();
-    expect(screen.getByText("GPT 5.4 mini")).toBeInTheDocument();
+    expect(screen.getByText("Amazon Nova 2 Lite")).toBeInTheDocument();
     expect(screen.getByText("Buy quality.")).toBeInTheDocument();
     expect(screen.getByText("Holding steady.")).toBeInTheDocument();
     expect(await screen.findByText("Strong services growth.")).toBeInTheDocument();

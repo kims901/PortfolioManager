@@ -4,7 +4,7 @@
   "STACK_PREFIX": "portfolio-manager",
   "RUN_EVERY_N_MINUTES": 60,
   "RUN_EVEN_WHEN_MARKET_IS_CLOSED": false,
-  "USE_MANY_MODELS": false,
+  "USE_MANY_MODELS": true,
   "DAILY_RUN_CAP": 24,
   "API_REQUESTS_PER_MINUTE": 120,
   "CLERK_JWT_TEMPLATE": "portfolio-manager",

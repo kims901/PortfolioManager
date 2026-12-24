@@ -33,7 +33,7 @@ from backend.api.deps import (
 )
 from backend.shared.auth import Principal
 from backend.shared.clerk import ClerkClient
-from backend.shared.config import INITIAL_BALANCE, MODEL_LABELS, Settings, user_models
+from backend.shared.config import INITIAL_BALANCE, MODEL_LABELS, MODEL_PROVIDERS, Settings, user_models
 from backend.shared.db import AccountMissing, Repository, new_id
 from backend.shared.invoke import invoke_async
 from backend.shared.limits import LimitExceeded, Locks, RateLimiter
@@ -425,7 +425,10 @@ def get_user_settings(
         "use_many_models": settings.use_many_models,
         "trader_model": trader_model,
         "researcher_model": researcher_model,
-        "models": [{"id": m, "label": MODEL_LABELS.get(m, m)} for m in settings.allowed_models],
+        "models": [
+            {"id": m, "label": MODEL_LABELS.get(m, m), "provider": MODEL_PROVIDERS.get(m, "")}
+            for m in settings.allowed_models
+        ],
         "pushover_configured": bool(account.get("pushover_user_key")),
         "push_available": bool(get_secret("PUSHOVER_TOKEN")),
     }

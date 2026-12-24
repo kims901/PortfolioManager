@@ -10,7 +10,7 @@ from contextlib import AsyncExitStack
 from typing import Any, cast
 
 import openai
-from agents import Agent, RunConfig, Runner, add_trace_processor, set_tracing_export_api_key
+from agents import Agent, RunConfig, Runner, add_trace_processor, set_trace_processors, set_tracing_export_api_key
 from agents.exceptions import (
     InputGuardrailTripwireTriggered,
     MaxTurnsExceeded,
@@ -19,10 +19,19 @@ from agents.exceptions import (
     UserError,
 )
 from agents.mcp import MCPServer
+from botocore.exceptions import (
+    BotoCoreError,
+    ClientError,
+    ConnectTimeoutError,
+    EndpointConnectionError,
+    NoCredentialsError,
+    ProfileNotFound,
+    ReadTimeoutError,
+)
 
 from backend.shared.config import MAX_TURNS
 from backend.shared.db import Repository
-from backend.shared.llm import configure_default_client, get_model
+from backend.shared.llm import get_model
 from backend.shared.observability import ActivityLogTracer, StructuredLogTracer, current_span_id, log, redact
 from backend.shared.secrets import get_secret
 
@@ -43,21 +52,25 @@ def resolve_model(role: str, model_name: str) -> Any:
 
 
 def setup_tracing(repo: Repository) -> None:
+    """Our two trace processors always run (activity log in DynamoDB, JSON logs). Traces also go
+    to the OpenAI Traces page only when an OPENAI_API_KEY is set; models never need that key."""
     global _tracing_ready
     if _tracing_ready:
         return
-    configure_default_client()
     key = get_secret("OPENAI_API_KEY")
     if key:
         set_tracing_export_api_key(key)
-    add_trace_processor(ActivityLogTracer(repo))
-    add_trace_processor(StructuredLogTracer())
+        add_trace_processor(ActivityLogTracer(repo))
+        add_trace_processor(StructuredLogTracer())
+    else:
+        # Replace the SDK's default exporter, which would only warn about a missing key.
+        set_trace_processors([ActivityLogTracer(repo), StructuredLogTracer()])
     _tracing_ready = True
 
 
 def run_config(workflow: str, user_id: str, run_id: str) -> RunConfig:
     """group_id puts every agent trace of one run (plan, research, follow-ups, trade) in one
-    group on the OpenAI Traces page; span_id links the trace to the step in our own logs."""
+    group (on the OpenAI Traces page, when trace export is on); span_id links the trace to the step in our own logs."""
     metadata = {"user_id": user_id, "run_id": run_id}
     span_id = current_span_id()
     if span_id:
@@ -74,12 +87,26 @@ class ToolServerError(RuntimeError):
     """An MCP server could not be started, so the agent never ran."""
 
 
+# Bedrock error codes (botocore ClientError) -> error_type
+_BEDROCK_ERRORS = {
+    "ThrottlingException": "model_rate_limited",
+    "ServiceQuotaExceededException": "model_rate_limited",
+    "TooManyRequestsException": "model_rate_limited",
+    "ModelTimeoutException": "timeout",
+    "ServiceUnavailableException": "model_unreachable",
+    "ModelNotReadyException": "model_unreachable",
+    "AccessDeniedException": "model_auth",
+    "UnrecognizedClientException": "model_auth",
+    "ExpiredTokenException": "model_auth",
+}
+
+
 def classify_error(e: BaseException) -> tuple[str, str]:
     """Return (error_type, short message) for an agent failure. error_type is one of:
     timeout, max_turns, model_output, guardrail, model_rate_limited, model_unreachable,
     model_auth, model_api_error, tool_server_error, setup_error, unexpected."""
     message = redact(str(e))[:300]
-    if isinstance(e, TimeoutError | openai.APITimeoutError):
+    if isinstance(e, TimeoutError | openai.APITimeoutError | ReadTimeoutError | ConnectTimeoutError):
         return "timeout", message or "timed out"
     if isinstance(e, MaxTurnsExceeded):
         return "max_turns", message
@@ -87,6 +114,20 @@ def classify_error(e: BaseException) -> tuple[str, str]:
         return "model_output", message
     if isinstance(e, InputGuardrailTripwireTriggered | OutputGuardrailTripwireTriggered):
         return "guardrail", type(e).__name__
+    if isinstance(e, ClientError):
+        code = str(e.response.get("Error", {}).get("Code", "ClientError"))
+        kind = _BEDROCK_ERRORS.get(code, "model_api_error")
+        if kind == "model_auth":
+            # Never echo auth details. AccessDenied usually means a missing IAM permission or
+            # a model whose first-use subscription isn't done (see docs/DEPLOYMENT.md).
+            return kind, f"Bedrock {code}"
+        return kind, f"Bedrock {code}: {message}"
+    if isinstance(e, NoCredentialsError | ProfileNotFound):
+        return "model_auth", f"Bedrock: {type(e).__name__} (no AWS credentials for Bedrock)"
+    if isinstance(e, EndpointConnectionError):
+        return "model_unreachable", message
+    if isinstance(e, BotoCoreError):
+        return "model_api_error", f"{type(e).__name__}: {message}"
     if isinstance(e, openai.RateLimitError):
         return "model_rate_limited", message
     if isinstance(e, openai.APIConnectionError):

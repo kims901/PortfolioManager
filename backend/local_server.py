@@ -5,8 +5,10 @@
 
 DynamoDB, S3 and EventBridge Scheduler are replaced by an in-memory moto server, so
 nothing touches AWS and data is lost when you stop the server. "Run now" runs the
-Planner, Researcher and Trader in this process with the real MCP servers and the
-keys in your .env (OpenAI and Tavily at least). Schedules can be saved, but they do
+Planner, Researcher and Trader in this process with the real MCP servers, the keys in
+your .env (Tavily at least) and Amazon Bedrock for the models, signed with your AWS
+profile (BEDROCK_AWS_PROFILE, "default" if unset). Bedrock is the only real AWS service
+used. Schedules can be saved, but they do
 not fire locally: use "Run now".
 
 Sign-in uses your Clerk development instance: set CLERK_PUBLISHABLE_KEY in .env.

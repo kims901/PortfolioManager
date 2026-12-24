@@ -5,7 +5,7 @@ market and manages a **simulated** $10,000 portfolio. Paper trading only: the ap
 connects to a broker or places real orders.
 
 Stack: React + Vite + TypeScript (frontend), FastAPI on Lambda via Mangum (API), OpenAI
-Agents SDK with MCP servers (agents), Clerk (auth), DynamoDB + S3 + EventBridge
+Agents SDK with MCP servers (agents) on Amazon Bedrock models (Converse API, `shared/bedrock.py`), Clerk (auth), DynamoDB + S3 + EventBridge
 Scheduler, all defined in CloudFormation and deployed by GitHub Actions to us-east-1.
 
 ## Folder map
@@ -54,7 +54,9 @@ cd frontend && npm run dev                      # site on :5173, proxies /api to
   run ID and span IDs follow the work (see "Logging and tracing" in docs/ARCHITECTURE.md).
 - Frontend: TanStack Query for data, polling rules in `src/hooks.ts`; reuse the CSS
   variables in `styles.css` for both themes.
-- Tests mock AWS (moto), Clerk, LLMs (`agents.testing.ScriptedModel`) and prices.
+- Tests mock AWS (moto), Clerk, LLMs (`agents.testing.ScriptedModel`, or a stub Bedrock client) and prices.
+- Models: add or change one in `MODEL_OPTIONS` (`shared/config.py`) and keep the
+  `BedrockModels` IAM statement in `infra/backend.yaml` matching its Bedrock ID.
 
 ## One trader per user
 

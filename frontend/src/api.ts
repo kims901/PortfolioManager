@@ -140,11 +140,17 @@ export interface Run {
   duration_s: number | null;
 }
 
+export interface ModelChoice {
+  id: string;
+  label: string;
+  provider?: string; // Amazon, OpenAI or DeepSeek; the dropdowns group by it
+}
+
 export interface UserSettings {
   use_many_models: boolean;
   trader_model: string;
   researcher_model: string;
-  models: { id: string; label: string }[];
+  models: ModelChoice[];
   pushover_configured: boolean;
   push_available: boolean;
 }
