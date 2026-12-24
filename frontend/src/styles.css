@@ -789,6 +789,30 @@ table.runs td p { margin: 6px 0 0; }
 .agent-card[data-state="failed"] { border-color: var(--trend-down); background: var(--down-soft); }
 .agent-card[data-state="failed"] .agent-icon { background: var(--trend-down); color: #fff; }
 
+.agent-feed { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--border-strong); }
+.feed-stats { margin: 0 0 6px; font-size: 11.5px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+.feed-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.feed-line { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: 8px; margin: 0; font-size: 12.5px; color: var(--fg-muted); animation: feed-in 0.25s ease-out; }
+.feed-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.feed-time { font-size: 11px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+.feed-more { font-size: 11.5px; color: var(--fg-dim); padding-left: 20px; }
+.feed-mark { width: 8px; height: 8px; border-radius: 50%; background: var(--fg-dim); justify-self: center; }
+.feed-line[data-status="done"] .feed-mark { background: var(--trend-up); }
+.feed-line[data-status="error"] { color: var(--trend-down); }
+.feed-line[data-status="error"] .feed-mark { background: var(--trend-down); }
+.feed-line[data-status="trade"] { color: var(--fg); font-weight: 600; }
+.feed-line[data-status="trade"] .feed-mark { background: var(--warn-fg); border-radius: 2px; transform: rotate(45deg); }
+.feed-line[data-status="running"], .feed-line[data-status="thinking"] { color: var(--fg); }
+.feed-line[data-status="running"] .feed-mark { background: transparent; border: 2px solid var(--accent); border-top-color: transparent; width: 10px; height: 10px; animation: feed-spin 0.8s linear infinite; }
+.feed-line[data-status="thinking"] .feed-mark { background: var(--accent); animation: agent-blink 1s ease-in-out infinite; }
+.feed-dots { display: inline-flex; gap: 3px; margin-left: 4px; vertical-align: middle; }
+.feed-dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: feed-bounce 1.2s ease-in-out infinite; }
+.feed-dots i:nth-child(2) { animation-delay: 0.15s; }
+.feed-dots i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes feed-spin { to { transform: rotate(360deg); } }
+@keyframes feed-bounce { 0%, 80%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+@keyframes feed-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+
 @keyframes agent-pulse {
   0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); }
   50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 0%, transparent); }
@@ -801,5 +825,5 @@ table.runs td p { margin: 6px 0 0; }
   .run-panel { padding: 18px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .agent-card[data-state="working"], .agent-dot { animation: none; }
+  .agent-card[data-state="working"], .agent-dot, .feed-line, .feed-mark, .feed-dots i { animation: none; }
 }

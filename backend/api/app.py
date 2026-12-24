@@ -68,6 +68,7 @@ LOG_COLORS = {
 }
 DEFAULT_LOG_COLOR = "#87CEEB"
 ACTIVE_STATUSES = {"queued", "running"}
+AGENT_IDS = {"planner", "researcher", "trader"}
 STALE_RUN_SECONDS = RUN_LOCK_SECONDS + 5 * 60  # longer than the run lock, which outlives any run
 
 log = setup_logging()
@@ -414,6 +415,29 @@ def run_detail(run_id: str, user: Principal = Depends(current_user), repo: Repos
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")
     return _run_view(run)
+
+
+@app.get("/api/runs/{run_id}/events")
+def run_events(run_id: str, user: Principal = Depends(current_user), repo: Repository = Depends(get_repo)) -> Any:
+    """What each agent of one run has done so far, oldest first, for the Run now window: tool calls
+    (by name only), model calls, trades and the Planner's own steps."""
+    run = repo.get_run(user.user_id, run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Run not found")
+    since = str(run.get("queued_at") or run.get("created_at") or run.get("started_at") or "")
+    events = [
+        {
+            "at": row["datetime"],
+            "agent": row["agent"],
+            "kind": row["type"],
+            "tool": row.get("tool"),
+            "phase": row.get("phase"),
+            "message": row["message"],
+        }
+        for row in repo.read_run_logs(user.user_id, run_id, since)
+        if row.get("agent") in AGENT_IDS
+    ]
+    return {"events": events}
 
 
 @app.post("/api/runs/{run_id}/cancel")

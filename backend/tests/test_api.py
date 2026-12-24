@@ -250,6 +250,33 @@ def test_cancel_a_running_run_frees_run_now(client, repo):
         assert client.post("/api/runs", headers=auth()).status_code == 202
 
 
+def test_run_events_list_each_agents_work_for_that_run_only(client, repo):
+    onboard(client)
+    with mock.patch.object(app_module, "invoke_async"):
+        run_id = client.post("/api/runs", headers=auth()).json()["run_id"]
+    repo.write_log("user_alice", "trace", "Run started (trade)", run_id=run_id, agent="planner")
+    repo.write_log(
+        "user_alice",
+        "function",
+        "Started function tavily_search",
+        run_id=run_id,
+        agent="researcher",
+        tool="tavily_search",
+        phase="start",
+    )
+    repo.write_log("user_alice", "account", "Bought 3 AAPL @ $100", run_id=run_id, agent="trader")
+    repo.write_log("user_alice", "trace", "Another run", run_id="r-other", agent="planner")
+    repo.write_log("user_alice", "trace", "No agent", run_id=run_id)
+    events = client.get(f"/api/runs/{run_id}/events", headers=auth()).json()["events"]
+    assert [(e["agent"], e["tool"]) for e in events] == [
+        ("planner", None),
+        ("researcher", "tavily_search"),
+        ("trader", None),
+    ]
+    assert events[1]["phase"] == "start"
+    assert client.get(f"/api/runs/{run_id}/events", headers=auth("user_bob")).status_code == 404
+
+
 def test_run_now_requires_a_style(client):
     client.post("/api/me", headers=auth())
     assert client.post("/api/runs", headers=auth()).status_code == 409

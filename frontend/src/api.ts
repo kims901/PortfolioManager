@@ -150,6 +150,17 @@ export interface Run {
   duration_s: number | null;
 }
 
+// One step an agent took in a run (GET /api/runs/{id}/events): a tool call (by name only),
+// a model call, a trade or one of the Planner's own steps.
+export interface RunEvent {
+  at: string;
+  agent: AgentId;
+  kind: string; // function, generation, agent, trace, account, mcp_tools
+  tool: string | null;
+  phase: "start" | "end" | null;
+  message: string;
+}
+
 export interface ModelChoice {
   id: string;
   label: string;

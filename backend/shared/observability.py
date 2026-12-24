@@ -277,13 +277,23 @@ class ActivityLogTracer(TracingProcessor):
     def _meta(obj: Trace | Span) -> dict[str, Any]:
         return _span_meta(obj)
 
-    def _write(self, obj: Trace | Span, kind: str, message: str) -> None:
+    def _write(
+        self, obj: Trace | Span, kind: str, message: str, tool: str | None = None, phase: str | None = None
+    ) -> None:
         meta = self._meta(obj)
         user_id = meta.get("user_id")
         if not user_id:
             return
         try:
-            self.repo.write_log(user_id, kind, redact(message), run_id=meta.get("run_id"))
+            self.repo.write_log(
+                user_id,
+                kind,
+                redact(message),
+                run_id=meta.get("run_id"),
+                agent=meta.get("agent"),
+                tool=tool,
+                phase=phase,
+            )
         except Exception:  # noqa: BLE001,S110 - logging must never break a run
             pass
 
@@ -309,13 +319,22 @@ class ActivityLogTracer(TracingProcessor):
             message += f" error: {span.error.get('message', '')}" if isinstance(span.error, dict) else " error"
         return kind, message
 
+    @staticmethod
+    def _tool(span: Span) -> str | None:
+        """The tool's name for a function (tool call) span; its arguments are never logged."""
+        data = span.span_data
+        if getattr(data, "type", None) == "function":
+            name = getattr(data, "name", None)
+            return str(name) if name else None
+        return None
+
     def on_span_start(self, span: Span) -> None:
         kind, message = self._describe(span, "Started")
-        self._write(span, kind, message)
+        self._write(span, kind, message, tool=self._tool(span), phase="start")
 
     def on_span_end(self, span: Span) -> None:
         kind, message = self._describe(span, "Ended")
-        self._write(span, kind, message)
+        self._write(span, kind, message, tool=self._tool(span), phase="end")
 
     def force_flush(self) -> None:
         pass

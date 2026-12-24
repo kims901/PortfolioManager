@@ -453,19 +453,46 @@ class Repository:
 
     # ------------------------------------------------------------------ logs
 
-    def write_log(self, user_id: str, kind: str, message: str, run_id: str | None = None) -> None:
+    def write_log(
+        self,
+        user_id: str,
+        kind: str,
+        message: str,
+        run_id: str | None = None,
+        agent: str | None = None,
+        tool: str | None = None,
+        phase: str | None = None,
+    ) -> None:
+        """One activity line. ``agent`` (planner, researcher, trader), ``tool`` (a tool's name, never
+        its arguments) and ``phase`` (start or end) let the Run now window show each agent's work."""
         now = iso()
-        self.logs.put_item(
-            Item={
-                "user_id": user_id,
-                "sk": f"{now}#{secrets.token_hex(3)}",
-                "datetime": now,
-                "type": kind[:20],
-                "message": message[:500],
-                "run_id": run_id,
-                "ttl": int(time.time()) + LOG_TTL_DAYS * 86400,
-            }
-        )
+        item: dict[str, Any] = {
+            "user_id": user_id,
+            "sk": f"{now}#{secrets.token_hex(3)}",
+            "datetime": now,
+            "type": kind[:20],
+            "message": message[:500],
+            "run_id": run_id,
+            "ttl": int(time.time()) + LOG_TTL_DAYS * 86400,
+        }
+        extra = {"agent": agent, "tool": tool[:80] if tool else None, "phase": phase}
+        item.update({k: v for k, v in extra.items() if v})
+        self.logs.put_item(Item=item)
+
+    def read_run_logs(self, user_id: str, run_id: str, since: str, limit: int = 400) -> list[dict[str, Any]]:
+        """The activity lines of one run, oldest first, written at or after ``since`` (the run's start)."""
+        rows: list[dict[str, Any]] = []
+        kwargs: dict[str, Any] = {
+            "KeyConditionExpression": Key("user_id").eq(user_id) & Key("sk").gte(since),
+            "ScanIndexForward": True,
+        }
+        while len(rows) < limit:
+            resp = self.logs.query(**kwargs)
+            rows.extend(r for r in resp.get("Items", []) if r.get("run_id") == run_id)
+            if "LastEvaluatedKey" not in resp:
+                break
+            kwargs["ExclusiveStartKey"] = resp["LastEvaluatedKey"]
+        return rows[:limit]
 
     def read_logs(self, user_id: str, last_n: int = 40) -> list[dict[str, Any]]:
         resp = self.logs.query(KeyConditionExpression=Key("user_id").eq(user_id), ScanIndexForward=False, Limit=last_n)

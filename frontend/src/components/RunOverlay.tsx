@@ -1,11 +1,13 @@
 // The Run now overlay: the Planner, Researcher and Trader as three cards, each showing
 // whether it is waiting, working, done, failed or skipped. It follows the real run record
 // (its status and its `agent` field) through `useRun`, which polls until the run ends.
-// While the run works, Cancel run stops it (POST /api/runs/{id}/cancel).
+// While the run works, Cancel run stops it (POST /api/runs/{id}/cancel). Each card also shows
+// the agent's live activity (AgentFeed, from GET /api/runs/{id}/events).
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, SERVER_UNREACHABLE, type AgentId, type Run } from "../api";
-import { isRunOver, useCancelRun, useRun, useSettings } from "../hooks";
+import { isRunOver, useCancelRun, useRun, useRunEvents, useSettings } from "../hooks";
+import { AgentFeed, agentActivity } from "./AgentFeed";
 import { Icon } from "./Icons";
 
 type AgentState = "waiting" | "working" | "done" | "failed" | "skipped" | "cancelled";
@@ -115,6 +117,14 @@ export function RunOverlay({
     : null;
   const states = agentStates(run);
   const over = !!startError || isRunOver(run?.status);
+  const live = !!run && !isRunOver(run.status);
+  const events = useRunEvents(startError ? null : runId, live).data ?? [];
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!live) return;
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [live]);
   const [title, sub] = headline(run, startError ?? (query.isError ? (query.error as Error).message : null), starting);
   const tone = startError || run?.status === "failed" || run?.status === "research_failed" ? "down" : over ? "up" : "accent";
 
@@ -176,6 +186,7 @@ export function RunOverlay({
                 <p className="agent-role">{a.role}</p>
                 {model && <p className="agent-model">{model}</p>}
                 {detail && <p className={state === "failed" ? "agent-detail error" : "agent-detail"}>{detail}</p>}
+                <AgentFeed activity={agentActivity(events, a.id)} working={state === "working"} now={now} />
               </li>
             );
           })}

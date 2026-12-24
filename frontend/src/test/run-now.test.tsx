@@ -1,7 +1,8 @@
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Run } from "../api";
+import type { Run, RunEvent } from "../api";
+import { agentActivity, toolLabel } from "../components/AgentFeed";
 import { agentStates } from "../components/RunOverlay";
 import { RunNowButton } from "../pages/Home";
 import { jsonResponse, renderWithProviders } from "./utils";
@@ -137,5 +138,63 @@ describe("Run now", () => {
     expect(screen.getAllByRole("listitem").map((c) => c.getAttribute("data-state"))).toEqual(["done", "done", "cancelled"]);
     expect(screen.queryByRole("button", { name: "Cancel run" })).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.some((c) => String(c[0]) === "/api/runs/r-1/cancel")).toBe(true);
+  });
+
+  it("shows what each agent is doing", async () => {
+    const ev = (at: string, agent: RunEvent["agent"], kind: string, extra: Partial<RunEvent> = {}): RunEvent => ({
+      at: `2026-12-24T15:00:${at}.000000Z`,
+      agent,
+      kind,
+      tool: null,
+      phase: null,
+      message: "",
+      ...extra,
+    });
+    const events: RunEvent[] = [
+      ev("00", "planner", "trace", { message: "Run started (trade)" }),
+      ev("04", "planner", "trace", { message: "Chose what to research" }),
+      ev("05", "researcher", "trace", { message: "Started: research-initial" }),
+      ev("06", "researcher", "function", { tool: "tavily_search", phase: "start" }),
+      ev("09", "researcher", "function", { tool: "tavily_search", phase: "end" }),
+      ev("10", "researcher", "function", { tool: "fetch", phase: "start" }),
+      ev("12", "researcher", "generation", { phase: "start" }),
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/runs" && init?.method === "POST") return jsonResponse({ run_id: "r-1", status: "queued" }, 202);
+        if (url === "/api/runs/r-1/events") return jsonResponse({ events });
+        if (url === "/api/runs/r-1") return jsonResponse({ ...base, agent: "researcher" });
+        if (url.startsWith("/api/activity")) return jsonResponse({ logs: [], active_run: null });
+        return jsonResponse({ models: [] });
+      }),
+    );
+    renderWithProviders(<RunNowButton />);
+    await userEvent.click(screen.getByRole("button", { name: "Run now" }));
+    expect(await screen.findByText("Searching the web")).toBeInTheDocument();
+    expect(screen.getByText("Reading a web page")).toBeInTheDocument();
+    expect(screen.getByText("Thinking")).toBeInTheDocument();
+    expect(screen.getByText("Chose what to research")).toBeInTheDocument();
+  });
+});
+
+describe("agent activity", () => {
+  it("turns events into plain lines and counts", () => {
+    const a = agentActivity(
+      [
+        { at: "2026-12-24T15:00:00Z", agent: "trader", kind: "function", tool: "buy_shares", phase: "start", message: "" },
+        { at: "2026-12-24T15:00:02Z", agent: "trader", kind: "account", tool: null, phase: null, message: "Bought 3 AAPL @ $100" },
+        { at: "2026-12-24T15:00:02Z", agent: "trader", kind: "function", tool: "buy_shares", phase: "end", message: "Ended function buy_shares" },
+        { at: "2026-12-24T15:00:03Z", agent: "researcher", kind: "function", tool: "fetch", phase: "start", message: "" },
+      ],
+      "trader",
+    );
+    expect(a.lines.map((l) => [l.text, l.status])).toEqual([
+      ["Placing a buy order", "done"],
+      ["Bought 3 AAPL @ $100", "trade"],
+    ]);
+    expect(a.tools).toBe(1);
+    expect(toolLabel("get_aggs")).toBe("Using get aggs");
   });
 });
