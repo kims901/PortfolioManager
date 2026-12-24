@@ -202,7 +202,7 @@ budget alert, and `DAILY_RUN_CAP` to bound model spend per user.
 | Lambda reports image or architecture errors | `LambdaArchitecture` in `infra/backend.yaml` decides the image platform; both must match |
 | "ReservedConcurrentExecutions" errors | Leave `AGENT_RESERVED_CONCURRENCY` at 0 on new AWS accounts |
 | Sign-in works but every API call returns 401 | The Clerk JWT template exists (the deploy creates it; locally, run the command under **Set up Clerk once**), the site URL is in the API's allowed origins (the deploy sets it), and the frontend was built with the same Clerk instance as `CLERK_SECRET_KEY` |
-| Runs say "skipped_market_closed" | Expected outside NYSE hours with live prices. Set `RUN_EVEN_WHEN_MARKET_IS_CLOSED` to true to run anyway |
+| Runs say "skipped_market_closed", or Run now says the market is closed | Expected outside NYSE hours and on holidays with live prices (`MASSIVE_API_KEY` set). Set `RUN_EVEN_WHEN_MARKET_IS_CLOSED` to true, or leave `MASSIVE_API_KEY` empty locally for simulated prices, to run anyway |
 | Runs say "research_failed" | Check the Tavily key and quota. No trades happen when the first research fails, by design |
 | Runs fail with `model_auth` | For an OpenAI GPT model, do the one-time Bedrock console step (step 6 above). Otherwise check the Lambda role's `BedrockModels` permission, or locally the AWS profile in `BEDROCK_AWS_PROFILE` |
 | A premium user still sees models marked Premium | Check `{"premium": true}` in their Clerk public metadata, and that the JWT template has the `premium` claim (the deploy sets it; locally, run the command under **Set up Clerk once** again). It applies within about a minute |

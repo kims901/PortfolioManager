@@ -69,6 +69,35 @@ export function useRuns() {
   });
 }
 
+// A run is over once its status is anything but queued or running.
+export function isRunOver(status: string | undefined): boolean {
+  return !!status && status !== "queued" && status !== "running";
+}
+
+export const RUN_POLL_MS = 2_000;
+
+// One run, polled every 2 s until it ends (for the Run now overlay). When it ends, the
+// dashboard's data is refreshed so new trades and the new value show at once.
+export function useRun(runId: string | null) {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useQuery({
+    queryKey: ["run", runId],
+    enabled: !!runId,
+    queryFn: async () => {
+      const run = await api<Run>(`/api/runs/${encodeURIComponent(runId ?? "")}`);
+      if (isRunOver(run.status)) {
+        for (const key of ["activity", "runs", "portfolio", "trades", "strategy"]) {
+          void qc.invalidateQueries({ queryKey: [key] });
+        }
+      }
+      return run;
+    },
+    refetchInterval: (query) => (isRunOver(query.state.data?.status) ? false : RUN_POLL_MS),
+    refetchIntervalInBackground: false,
+  });
+}
+
 export function useSettings() {
   const api = useApi();
   return useQuery({ queryKey: ["settings"], queryFn: () => api<UserSettings>("/api/settings") });

@@ -148,3 +148,29 @@ def test_failed_research_keeps_its_error_kind(repo, prices, onboarded, planner_m
 
     out = run_planner(PlannerEvent(user_id=onboarded), _deps(repo, ResearchTimesOut()))
     assert repo.get_run(onboarded, out["run_id"])["error_type"] == "timeout"
+
+
+def test_the_run_records_which_agent_is_working(repo, prices, onboarded, planner_model):
+    seen: list[str] = []
+
+    class Watching(FakeLambdas):
+        def __call__(self, function: str, payload: dict[str, Any], timeout: int) -> dict[str, Any]:
+            seen.append(repo.get_run(onboarded, payload["run_id"])["agent"])
+            return super().__call__(function, payload, timeout)
+
+    out = run_planner(PlannerEvent(user_id=onboarded), _deps(repo, Watching()))
+    assert seen == ["researcher", "trader"]
+    assert repo.get_run(onboarded, out["run_id"])["agent"] == "trader"
+
+
+def test_a_failed_run_keeps_the_agent_that_failed(repo, prices, onboarded, planner_model):
+    out = run_planner(PlannerEvent(user_id=onboarded), _deps(repo, FakeLambdas(research_ok=False)))
+    assert repo.get_run(onboarded, out["run_id"])["agent"] == "researcher"
+    out = run_planner(PlannerEvent(user_id=onboarded), _deps(repo, FakeLambdas(trader_ok=False)))
+    assert repo.get_run(onboarded, out["run_id"])["agent"] == "trader"
+    assert any(row["message"].startswith("Trader failed") for row in repo.read_logs(onboarded, 20))
+
+
+def test_a_skipped_run_says_why_in_the_activity_log(repo, prices, onboarded):
+    run_planner(PlannerEvent(user_id=onboarded), _deps(repo, FakeLambdas(), market_open=False))
+    assert any(row["message"] == "Run skipped: the market is closed" for row in repo.read_logs(onboarded, 20))

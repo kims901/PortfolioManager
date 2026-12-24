@@ -126,9 +126,12 @@ export interface Brief {
   as_of: string;
 }
 
+export type AgentId = "planner" | "researcher" | "trader";
+
 export interface Run {
   run_id: string;
   status: string;
+  agent?: AgentId | null; // the agent working now, or the one that failed
   mode: string | null;
   trigger: string | null;
   model: string | null;
@@ -140,6 +143,7 @@ export interface Run {
   brief: Brief | null;
   appraisal: string | null;
   error: string | null;
+  error_type?: string | null;
   trades: number | null;
   followups: number | null;
   tokens: number | null;
@@ -179,15 +183,23 @@ export class ApiError extends Error {
   }
 }
 
+export const SERVER_UNREACHABLE = "Could not reach the server. Check that the backend is running";
+
 export type Fetcher = <T>(path: string, init?: RequestInit) => Promise<T>;
 
 export async function request<T>(token: string | null, path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (init.body) headers.set("Content-Type", "application/json");
-  const r = await fetch(path, { ...init, headers });
+  let r: Response;
+  try {
+    r = await fetch(path, { ...init, headers });
+  } catch {
+    throw new ApiError(0, SERVER_UNREACHABLE);
+  }
   if (!r.ok) {
-    let detail = `Request failed (${r.status})`;
+    // A 5xx with no JSON body usually means the dev proxy could not reach the backend.
+    let detail = r.status >= 500 ? `${SERVER_UNREACHABLE} (${r.status})` : `Request failed (${r.status})`;
     try {
       const body = await r.json();
       if (typeof body?.detail === "string") detail = body.detail;

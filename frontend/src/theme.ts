@@ -1,4 +1,4 @@
-// Light/dark theme. Light is the default; the reference used dark. The choice is a data-theme attribute on
+// Light/dark theme. Dark is the default; a choice made with the toggle is saved and wins. The choice is a data-theme attribute on
 // <html>; the CSS reacts through its :root[data-theme="..."] blocks.
 
 const KEY = "portfolio-manager-theme";
@@ -10,7 +10,7 @@ export function applyTheme(theme: Theme): void {
 }
 
 export function savedTheme(): Theme {
-  return (localStorage.getItem(KEY) as Theme | null) ?? "light";
+  return (localStorage.getItem(KEY) as Theme | null) ?? "dark";
 }
 
 export function toggleTheme(): Theme {

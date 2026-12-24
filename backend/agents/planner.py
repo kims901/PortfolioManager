@@ -104,6 +104,15 @@ def _error_type(e: BaseException) -> str:
     return e.kind if isinstance(e, AgentInvokeError) else classify_error(e)[0]
 
 
+# Plain words for the Activity log when a run stops before any agent works.
+SKIP_REASONS = {
+    "skipped_market_closed": "the market is closed",
+    "skipped_locked": "another run is in progress",
+    "skipped_limit": "the daily run limit is reached",
+    "skipped_not_ready": "pick a starting style first",
+}
+
+
 def run_planner(event: PlannerEvent, deps: PlannerDeps) -> dict[str, Any]:
     """One traced run: every log line inside carries the run ID, and each step is a span."""
     run_id = event.run_id or new_id("r-")
@@ -128,6 +137,7 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
         else:
             repo.put_run(user_id, run_id, status=status, trigger=event.trigger, finished_at=iso(), **extra)
         log.info("run skipped", extra={"status": status, "reason": extra.get("error")})
+        repo.write_log(user_id, "trace", f"Run skipped: {SKIP_REASONS.get(status, status)}", run_id=run_id)
         return {"run_id": run_id, "status": status}
 
     account = repo.find_account(user_id)
@@ -165,6 +175,7 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
 
         fields = {
             "status": "running",
+            "agent": "planner",  # which agent is working now; the Run now overlay shows it
             "mode": mode,
             "trigger": event.trigger,
             "model": model,
@@ -189,7 +200,7 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
                 error_type, error = classify_error(e)
                 focus_step.update(outcome="fallback", error_type=error_type, error=error)
                 focus = _default_focus(mode, [p.symbol for p in facts.positions])
-        repo.update_run(user_id, run_id, focus=focus.model_dump())
+        repo.update_run(user_id, run_id, focus=focus.model_dump(), agent="researcher")
 
         stage = "research"
         research_payload = ResearchRequest(
@@ -224,7 +235,7 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
             )
             repo.write_log(user_id, "trace", "Research failed; no trades this run", run_id=run_id)
             return {"run_id": run_id, "status": status}
-        repo.update_run(user_id, run_id, brief=research.brief.model_dump())
+        repo.update_run(user_id, run_id, brief=research.brief.model_dump(), agent="trader")
 
         stage = "trade"
         remaining = deadline - time.time()
@@ -277,6 +288,7 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
                 tokens=tokens,
                 duration_s=round(time.time() - t0, 1),
             )
+            repo.write_log(user_id, "trace", "Trader failed; see the run for the error", run_id=run_id)
         return {"run_id": run_id, "status": status}
     except Exception as e:  # noqa: BLE001 - always save a final status
         status = "failed"
@@ -293,6 +305,7 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
                 tokens=tokens,
                 duration_s=round(time.time() - t0, 1),
             )
+            repo.write_log(user_id, "trace", f"Run failed in the {stage} step", run_id=run_id)
         except Exception:  # noqa: BLE001 - the lock is still released below
             log.error("could not save the failed run", exc_info=True)
         return {"run_id": run_id, "status": status}
