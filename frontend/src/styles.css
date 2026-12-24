@@ -827,3 +827,81 @@ table.runs td p { margin: 6px 0 0; }
 @media (prefers-reduced-motion: reduce) {
   .agent-card[data-state="working"], .agent-dot, .feed-line, .feed-mark, .feed-dots i { animation: none; }
 }
+
+/* ---- Agent pictures in the Run now window (AgentArt). Motion only while the agent works. ---- */
+
+.agent-art { display: block; width: 100%; height: auto; max-height: 96px; margin: 12px 0 2px; }
+.agent-art .art-bg { fill: var(--surface); stroke: var(--border); }
+.agent-art .art-grid path { stroke: var(--grid); stroke-width: 1; fill: none; }
+.art-soft { fill: var(--surface-hover); stroke: var(--border-strong); }
+.art-accent { fill: var(--accent); }
+.art-hole { fill: var(--surface); }
+.art-route { fill: none; stroke: var(--fg-dim); stroke-width: 2; stroke-dasharray: 5 6; stroke-linecap: round; }
+.art-node { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; transform-box: fill-box; transform-origin: center; }
+.art-pole { stroke: var(--fg-muted); stroke-width: 2; stroke-linecap: round; }
+.art-flag { fill: var(--fg-dim); }
+.art-paper { fill: var(--surface-2); stroke: var(--border-strong); }
+.art-line { fill: var(--border-strong); }
+.art-line.l1 { fill: var(--fg-dim); }
+.art-globe { fill: none; stroke: var(--accent); stroke-width: 1.6; }
+.art-meridian { transform-box: fill-box; transform-origin: center; }
+.art-lens circle { fill: color-mix(in srgb, var(--accent) 16%, transparent); stroke: var(--fg); stroke-width: 2.2; }
+.art-lens line { stroke: var(--fg); stroke-width: 3.2; stroke-linecap: round; }
+.art-axis { stroke: var(--border-strong); stroke-width: 1.5; }
+.art-candle { transform-box: fill-box; transform-origin: 50% 100%; }
+.art-candle.art-up rect { fill: var(--up-soft); stroke: var(--trend-up); stroke-width: 1.6; }
+.art-candle.art-down rect { fill: var(--down-soft); stroke: var(--trend-down); stroke-width: 1.6; }
+.art-candle.art-up .art-wick { stroke: var(--trend-up); }
+.art-candle.art-down .art-wick { stroke: var(--trend-down); }
+.art-wick { stroke-width: 1.5; }
+.art-trend, .art-arrow { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.art-trend { stroke-dasharray: 260; stroke-dashoffset: 0; }
+.art-badge { display: none; }
+.art-badge path { fill: none; stroke-width: 2.4; stroke-linecap: round; }
+.art-badge-fail circle { fill: var(--trend-down); }
+.art-badge-fail path { stroke: var(--surface); }
+.art-badge-stop circle { fill: var(--warn-fg); }
+.art-badge-stop path { stroke: var(--surface); }
+
+/* Working: the picture comes alive. */
+.agent-card[data-state="working"] .art-route { animation: art-dash 1s linear infinite; }
+.agent-card[data-state="working"] .art-node { animation: art-pop 1.8s ease-in-out infinite; }
+.agent-card[data-state="working"] .art-node.n2 { animation-delay: 0.3s; }
+.agent-card[data-state="working"] .art-node.n3 { animation-delay: 0.6s; }
+.agent-card[data-state="working"] .art-lens { animation: art-scan 2.6s ease-in-out infinite alternate; }
+.agent-card[data-state="working"] .art-line { animation: art-shimmer 1.6s ease-in-out infinite; }
+.agent-card[data-state="working"] .art-line.l2 { animation-delay: 0.2s; }
+.agent-card[data-state="working"] .art-line.l3 { animation-delay: 0.4s; }
+.agent-card[data-state="working"] .art-line.l4 { animation-delay: 0.6s; }
+.agent-card[data-state="working"] .art-meridian { animation: art-turn 2.4s ease-in-out infinite; }
+.agent-card[data-state="working"] .art-candle { animation: art-bob 1.4s ease-in-out infinite; }
+.agent-card[data-state="working"] .art-candle.c2 { animation-delay: 0.15s; }
+.agent-card[data-state="working"] .art-candle.c3 { animation-delay: 0.3s; }
+.agent-card[data-state="working"] .art-candle.c4 { animation-delay: 0.45s; }
+.agent-card[data-state="working"] .art-candle.c5 { animation-delay: 0.6s; }
+.agent-card[data-state="working"] .art-candle.c6 { animation-delay: 0.75s; }
+.agent-card[data-state="working"] .art-trend { animation: art-draw 2.4s ease-in-out infinite; }
+
+/* Done: the goal is reached. */
+.agent-card[data-state="done"] .art-flag { fill: var(--trend-up); }
+.agent-card[data-state="done"] .art-route { stroke: var(--trend-up); stroke-dasharray: none; }
+.agent-card[data-state="done"] .art-node { fill: var(--up-soft); stroke: var(--trend-up); }
+.agent-card[data-state="done"] .art-line { fill: var(--trend-up); opacity: 0.7; }
+.agent-card[data-state="done"] .art-trend, .agent-card[data-state="done"] .art-arrow { stroke: var(--trend-up); }
+
+/* Waiting or skipped: quiet. Failed or cancelled: muted, with a badge. */
+.agent-card[data-state="waiting"] .agent-art, .agent-card[data-state="skipped"] .agent-art { filter: grayscale(1); opacity: 0.7; }
+.agent-card[data-state="failed"] .agent-art, .agent-card[data-state="cancelled"] .agent-art { filter: grayscale(0.75); }
+.agent-card[data-state="failed"] .art-badge-fail, .agent-card[data-state="cancelled"] .art-badge-stop { display: inline; filter: none; }
+
+@keyframes art-dash { to { stroke-dashoffset: -22; } }
+@keyframes art-pop { 0%, 100% { transform: scale(1); } 40% { transform: scale(1.45); } }
+@keyframes art-scan { 0% { transform: translate(0, 0); } 50% { transform: translate(34px, 8px); } 100% { transform: translate(62px, -2px); } }
+@keyframes art-shimmer { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+@keyframes art-turn { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(0.15); } }
+@keyframes art-bob { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(0.82); } }
+@keyframes art-draw { 0% { stroke-dashoffset: 260; } 60%, 100% { stroke-dashoffset: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-card .agent-art * { animation: none !important; }
+}

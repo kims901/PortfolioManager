@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, SERVER_UNREACHABLE, type AgentId, type Run } from "../api";
 import { isRunOver, useCancelRun, useRun, useRunEvents, useSettings } from "../hooks";
+import { AgentArt } from "./AgentArt";
 import { AgentFeed, agentActivity } from "./AgentFeed";
 import { Icon } from "./Icons";
 
@@ -182,6 +183,7 @@ export function RunOverlay({
                     {label}
                   </span>
                 </div>
+                <AgentArt id={a.id} />
                 <h3>{a.name}</h3>
                 <p className="agent-role">{a.role}</p>
                 {model && <p className="agent-model">{model}</p>}
