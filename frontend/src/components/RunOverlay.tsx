@@ -32,6 +32,7 @@ const SKIP_REASONS: Record<string, string> = {
   skipped_market_closed: "The market is closed, so the run stopped before any agent started.",
   skipped_locked: "Another run was already in progress, so this one stopped.",
   skipped_limit: "The daily run limit is reached, so this run stopped.",
+  skipped_not_premium: "Scheduled runs need a Premium account, so your schedule is paused.",
   skipped_not_ready: "Pick a starting style first.",
 };
 

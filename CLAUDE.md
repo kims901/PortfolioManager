@@ -55,8 +55,9 @@ cd frontend && npm run dev                      # site on :5173, proxies /api to
 - Frontend: TanStack Query for data, polling rules in `src/hooks.ts`; reuse the CSS
   variables in `styles.css` for both themes.
 - Tests mock AWS (moto), Clerk, LLMs (`agents.testing.ScriptedModel`, or a stub Bedrock client) and prices.
-- Premium: `PREMIUM_ONLY_MODELS` and `STANDARD_SCHEDULE_MODELS` (`shared/config.py`) decide who may pick
-  which model; premium is `{"premium": true}` in the user's Clerk public metadata (`shared/plans.py`):
+- Premium: only premium users may set a schedule (`PUT /api/schedule` returns 403 otherwise, and the
+  Planner skips a scheduled run for a user Clerk says isn't premium and pauses their schedule);
+  `PREMIUM_ONLY_MODELS` (`shared/config.py`) lists the models only they may pick; premium is `{"premium": true}` in the user's Clerk public metadata (`shared/plans.py`):
   the API reads the token's `premium` claim, the Planner asks Clerk's API per run.
 - Models: add or change one in `MODEL_OPTIONS` (`shared/config.py`) and keep the
   `BedrockModels` IAM statement in `infra/backend.yaml` matching its Bedrock ID.

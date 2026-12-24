@@ -42,6 +42,7 @@ from backend.shared.config import (
     MODEL_LABELS,
     MODEL_PROVIDERS,
     PREMIUM_ONLY_MODELS,
+    SCHEDULE_NEEDS_PREMIUM,
     Settings,
     allowed_models,
     user_models,
@@ -546,10 +547,10 @@ def cancel_run(
 # ----------------------------------------------------------------------------- plans
 
 
-def _model_choices(settings: Settings, premium: bool, scheduled: bool) -> list[dict[str, Any]]:
-    """Every model, with whether this user may pick it here, so the frontend can grey out the rest."""
-    allowed = set(allowed_models(settings, premium=premium, scheduled=scheduled))
-    shown = allowed_models(settings, premium=True, scheduled=False)
+def _model_choices(settings: Settings, premium: bool) -> list[dict[str, Any]]:
+    """Every model, with whether this user may pick it, so the frontend can grey out the rest."""
+    allowed = set(allowed_models(settings, premium=premium))
+    shown = allowed_models(settings, premium=True)
     return [
         {
             "id": m,
@@ -562,16 +563,12 @@ def _model_choices(settings: Settings, premium: bool, scheduled: bool) -> list[d
     ]
 
 
-def _check_model(settings: Settings, chosen: str, premium: bool, scheduled: bool) -> None:
-    if chosen in allowed_models(settings, premium=premium, scheduled=scheduled):
+def _check_model(settings: Settings, chosen: str, premium: bool) -> None:
+    if chosen in allowed_models(settings, premium=premium):
         return
     if not settings.use_many_models or chosen not in MODEL_LABELS:
         raise HTTPException(status_code=400, detail="That model is not available")
-    if chosen in PREMIUM_ONLY_MODELS:
-        raise HTTPException(status_code=403, detail="That model is for premium users only")
-    raise HTTPException(
-        status_code=403, detail="Scheduled runs on the standard plan can use only the four lowest-cost models"
-    )
+    raise HTTPException(status_code=403, detail="That model is for premium users only")
 
 
 # ----------------------------------------------------------------------------- schedule
@@ -591,7 +588,7 @@ def get_schedule(
     return {
         "config": cfg.model_dump() if cfg else None,
         "is_premium": premium,
-        "models": _model_choices(settings, premium, scheduled=True),
+        "models": _model_choices(settings, premium),
         "trader_model": trader_model,
         "researcher_model": researcher_model,
         "next_run": cfg.next_run() if cfg else None,
@@ -612,12 +609,14 @@ def put_schedule(
     limiter: RateLimiter = Depends(get_limiter),
     settings: Settings = Depends(get_app_settings),
 ) -> dict[str, Any]:
+    """Only premium users may set a schedule. Anyone may still delete theirs (DELETE below)."""
+    if not is_premium(user):
+        raise HTTPException(status_code=403, detail=SCHEDULE_NEEDS_PREMIUM)
     limiter.check(user.user_id, "schedule_change")
     repo.get_account(user.user_id)
-    premium = is_premium(user)
     for chosen in (body.trader_model, body.researcher_model):
         if chosen is not None:
-            _check_model(settings, chosen, premium, scheduled=True)
+            _check_model(settings, chosen, premium=True)
     body.updated_at = iso()
     schedules.upsert(user.user_id, body)
     repo.update_settings(user.user_id, schedule=body.model_dump())
@@ -657,7 +656,7 @@ def get_user_settings(
         "default_model": DEFAULT_MODEL,
         "trader_model": trader_model,
         "researcher_model": researcher_model,
-        "models": _model_choices(settings, premium, scheduled=False),
+        "models": _model_choices(settings, premium),
         "pushover_configured": bool(account.get("pushover_user_key")),
         "push_available": bool(get_secret("PUSHOVER_TOKEN")),
     }
@@ -683,7 +682,7 @@ def put_user_settings(
     for role in ("trader_model", "researcher_model"):
         chosen = getattr(body, role)
         if chosen is not None:
-            _check_model(settings, chosen, premium, scheduled=False)
+            _check_model(settings, chosen, premium)
             fields[role] = chosen
     if body.pushover_user_key is not None:
         fields["pushover_user_key"] = body.pushover_user_key

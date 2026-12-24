@@ -49,11 +49,10 @@ PLANNER_MODEL = "openai.gpt-6-luna"
 SELECTABLE_MODELS = [m.id for m in MODEL_OPTIONS]
 MODEL_LABELS = {m.id: m.label for m in MODEL_OPTIONS}
 MODEL_PROVIDERS = {m.id: m.provider for m in MODEL_OPTIONS}
-# Premium users (premium in Clerk public metadata, see shared/plans.py) may pick any model. Everyone else:
+# Premium users (premium in Clerk public metadata, see shared/plans.py) may pick any model and are the
+# only users who may set a schedule. Everyone else:
 PREMIUM_ONLY_MODELS = frozenset({"amazon.nova-pro", "openai.gpt-5.5"})  # never for standard users
-STANDARD_SCHEDULE_MODELS = frozenset(  # the only models standard users' scheduled runs may use
-    {"openai.gpt-oss-20b", "openai.gpt-6-luna", "openai.gpt-oss-120b", "openai.gpt-5.6-luna"}
-)
+SCHEDULE_NEEDS_PREMIUM = "Only Premium clients can set the schedule."
 
 INITIAL_BALANCE = "10000"
 SPREAD = "0.002"
@@ -145,14 +144,12 @@ class Settings:
     support_phone: str = DEFAULT_SUPPORT_PHONE  # shown to users when a run fails
 
 
-def allowed_models(settings: Settings, *, premium: bool = False, scheduled: bool = False) -> list[str]:
-    """The models a user may pick: for Run now, or for their schedule when scheduled is true."""
+def allowed_models(settings: Settings, *, premium: bool = False) -> list[str]:
+    """The models a user may pick, for Run now and (premium users only) for their schedule."""
     if not settings.use_many_models:
         return [DEFAULT_MODEL]
     if premium:
         return list(SELECTABLE_MODELS)
-    if scheduled:
-        return [m for m in SELECTABLE_MODELS if m in STANDARD_SCHEDULE_MODELS]
     return [m for m in SELECTABLE_MODELS if m not in PREMIUM_ONLY_MODELS]
 
 
@@ -166,7 +163,7 @@ def user_models(
     applies to Run now for both roles. Anything not allowed for this user and kind of run falls
     back to the default, so removing a premium user takes effect at their next run.
     """
-    allowed = allowed_models(settings, premium=premium, scheduled=scheduled)
+    allowed = allowed_models(settings, premium=premium)
     source = (account.get("schedule") or {}) if scheduled else account
     legacy = None if scheduled else account.get("model")
 

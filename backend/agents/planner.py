@@ -23,6 +23,7 @@ from backend.shared.config import (
     PLANNER_FOCUS_TIMEOUT_S,
     PLANNER_MODEL,
     RESEARCHER_LAMBDA_TIMEOUT_S,
+    SCHEDULE_NEEDS_PREMIUM,
     TRADER_LAMBDA_TIMEOUT_S,
     Settings,
     get_settings,
@@ -44,7 +45,7 @@ from backend.shared.models import (
 )
 from backend.shared.money import iso
 from backend.shared.observability import current_span_id, emit_metric, log_context, setup_logging, span, user_ref
-from backend.shared.plans import premium_for_run
+from backend.shared.plans import premium_status_for_run
 from backend.shared.portfolio import facts_text, performance_facts, portfolio_value
 
 log = setup_logging()
@@ -59,7 +60,10 @@ class PlannerDeps:
     settings: Settings
     invoke: Callable[..., dict[str, Any]] = invoke_sync
     market_open: Callable[[bool], bool] = is_market_open
-    premium: Callable[[str], bool] = premium_for_run
+    # True, False, or None when Clerk can't say (then the run is treated as a standard user's)
+    premium: Callable[[str], bool | None] = premium_status_for_run
+    # Removes the user's EventBridge schedule (a scheduled run for a user who isn't premium)
+    delete_schedule: Callable[[str], None] | None = None
     started: float = field(default_factory=time.time)
 
 
@@ -111,7 +115,25 @@ SKIP_REASONS = {
     "skipped_locked": "another run is in progress",
     "skipped_limit": "the daily run limit is reached",
     "skipped_not_ready": "pick a starting style first",
+    "skipped_not_premium": "scheduled runs need a Premium account, so the schedule is paused",
 }
+
+
+def _pause_schedule(deps: PlannerDeps, user_id: str, account: dict[str, Any]) -> None:
+    """Stop a non-premium user's schedule: remove the EventBridge schedule and mark it paused."""
+    try:
+        if deps.delete_schedule is not None:
+            deps.delete_schedule(user_id)
+        else:
+            from backend.shared.schedules import ScheduleManager
+
+            ScheduleManager(deps.settings).delete(user_id)
+    except Exception:  # the run is skipped either way; the next one tries again
+        log.warning("could not remove the schedule of a user who isn't premium", exc_info=True)
+        return
+    cfg = account.get("schedule")
+    if isinstance(cfg, dict) and cfg.get("enabled"):
+        deps.repo.update_settings(user_id, schedule={**cfg, "enabled": False})
 
 
 def run_planner(event: PlannerEvent, deps: PlannerDeps) -> dict[str, Any]:
@@ -161,6 +183,15 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
     if not account.get("onboarded"):
         return record("skipped_not_ready", error="Pick a starting style first.")
 
+    # Premium comes from Clerk (no session token here). Only premium users may have a schedule:
+    # a scheduled run for a user Clerk says isn't premium is skipped and their schedule paused
+    # (kept in the account, so saving it again as a premium user restores it). If Clerk can't
+    # say, the run goes ahead as a standard user's, so an outage never removes a schedule.
+    premium = deps.premium(user_id)
+    if event.trigger == "schedule" and premium is False:
+        _pause_schedule(deps, user_id, account)
+        return record("skipped_not_premium", error=SCHEDULE_NEEDS_PREMIUM)
+
     prices = get_price_service()
     if not settings.run_even_when_market_is_closed and not deps.market_open(prices.source == "simulator"):
         return record("skipped_market_closed")  # exits before any LLM call
@@ -174,9 +205,9 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
 
     status = "failed"
     mode: Mode = "rebalance" if account.get("next_mode") == "rebalance" else "trade"
-    # Scheduled runs use the schedule's models. Premium comes from Clerk (no session token here).
+    # Scheduled runs use the schedule's models.
     model, researcher_model = user_models(
-        account, settings, premium=deps.premium(user_id), scheduled=event.trigger == "schedule"
+        account, settings, premium=premium is True, scheduled=event.trigger == "schedule"
     )
     t0 = time.time()
     tokens = 0

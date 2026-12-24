@@ -216,3 +216,33 @@ def test_a_run_cancelled_during_trading_keeps_its_status(repo, prices, onboarded
     out = run_planner(PlannerEvent(user_id=onboarded), _deps(repo, CancelDuringTrade()))
     run = repo.get_run(onboarded, out["run_id"])
     assert out["status"] == run["status"] == "cancelled" and run["agent"] == "trader"
+
+
+def test_scheduled_run_for_a_standard_user_is_skipped_and_the_schedule_paused(repo, prices, onboarded):
+    fake = FakeLambdas()
+    deleted: list[str] = []
+    repo.update_settings(onboarded, schedule={"enabled": True, "kind": "interval", "minutes": 60})
+    deps = _deps(repo, fake)
+    deps.premium = lambda _user: False
+    deps.delete_schedule = deleted.append
+    out = run_planner(PlannerEvent(user_id=onboarded, trigger="schedule"), deps)
+    assert out["status"] == "skipped_not_premium"
+    assert fake.calls == []  # no model or agent call
+    assert deleted == [onboarded]
+    assert repo.get_account(onboarded)["schedule"]["enabled"] is False
+    assert repo.get_run(onboarded, out["run_id"])["error"] == "Only Premium clients can set the schedule."
+
+
+def test_scheduled_run_goes_ahead_when_clerk_cannot_say(repo, prices, onboarded, planner_model):
+    fake = FakeLambdas()
+    deps = _deps(repo, fake)
+    deps.premium = lambda _user: None  # Clerk unreachable: never remove a schedule because of an outage
+    deps.delete_schedule = lambda _user: pytest.fail("the schedule must stay")
+    out = run_planner(PlannerEvent(user_id=onboarded, trigger="schedule"), deps)
+    assert out["status"] == "succeeded"
+
+
+def test_run_now_for_a_standard_user_still_runs(repo, prices, onboarded, planner_model):
+    deps = _deps(repo, FakeLambdas())
+    deps.premium = lambda _user: False
+    assert run_planner(PlannerEvent(user_id=onboarded, trigger="run_now"), deps)["status"] == "succeeded"

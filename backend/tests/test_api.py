@@ -311,7 +311,9 @@ def test_schedule_create_pause_change_delete(client):
     sched = boto3.client("scheduler", region_name="us-east-1")
     group = get_settings().schedule_group
 
-    r = client.put("/api/schedule", json={"enabled": True, "kind": "interval", "minutes": 60}, headers=auth())
+    r = client.put(
+        "/api/schedule", json={"enabled": True, "kind": "interval", "minutes": 60}, headers=auth(premium=True)
+    )
     assert r.status_code == 200 and r.json()["next_run"]
     s = sched.get_schedule(Name=schedule_name("user_alice"), GroupName=group)
     assert s["ScheduleExpression"] == "rate(60 minutes)" and s["State"] == "ENABLED"
@@ -321,7 +323,7 @@ def test_schedule_create_pause_change_delete(client):
     client.put(
         "/api/schedule",
         json={"enabled": False, "kind": "cron", "cron": "0 10-15 ? * MON-FRI *", "timezone": "Europe/London"},
-        headers=auth(),
+        headers=auth(premium=True),
     )
     s = sched.get_schedule(Name=schedule_name("user_alice"), GroupName=group)
     assert s["State"] == "DISABLED" and s["ScheduleExpression"] == "cron(0 10-15 ? * MON-FRI *)"
@@ -342,7 +344,7 @@ def test_schedule_create_pause_change_delete(client):
 )
 def test_bad_schedules_are_rejected(client, body):
     onboard(client)
-    assert client.put("/api/schedule", json=body, headers=auth()).status_code == 422
+    assert client.put("/api/schedule", json=body, headers=auth(premium=True)).status_code == 422
 
 
 # ---------------------------------------------------------------- settings, reset, delete
@@ -415,27 +417,24 @@ def test_premium_only_models_need_the_premium_claim(client, repo, many_models):
     assert repo.get_account("user_alice")["trader_model"] == "openai.gpt-5.5"
 
 
-def test_standard_schedules_use_only_the_four_lowest_cost_models(client, repo, many_models):
+def test_only_premium_users_can_set_a_schedule(client, repo, many_models):
     onboard(client)
     base = {"enabled": True, "kind": "interval", "minutes": 60, "timezone": "America/New_York"}
+    r = client.put("/api/schedule", json=base, headers=auth())
+    assert r.status_code == 403 and r.json()["detail"] == "Only Premium clients can set the schedule."
+    assert repo.get_account("user_alice").get("schedule") is None
+    for claim in (False, "false", None, "yes"):
+        assert client.put("/api/schedule", json=base, headers=auth(premium=claim)).status_code == 403, claim
+    # A standard user still sees the form's model choices: everything but the premium-only models.
     g = client.get("/api/schedule", headers=auth()).json()
-    assert {m["id"] for m in g["models"] if m["allowed"]} == {
-        "openai.gpt-oss-20b",
-        "openai.gpt-6-luna",
-        "openai.gpt-oss-120b",
-        "openai.gpt-5.6-luna",
-    }
-    assert g["trader_model"] == "openai.gpt-6-luna"
-    for model in ("deepseek.v3.2", "amazon.nova-2-lite", "openai.gpt-5.5"):
-        r = client.put("/api/schedule", json={**base, "trader_model": model}, headers=auth())
-        assert r.status_code == 403, model
-    ok = {**base, "trader_model": "openai.gpt-oss-20b", "researcher_model": "openai.gpt-5.6-luna"}
-    assert client.put("/api/schedule", json=ok, headers=auth()).status_code == 200
-    g = client.get("/api/schedule", headers=auth()).json()
-    assert (g["trader_model"], g["researcher_model"]) == ("openai.gpt-oss-20b", "openai.gpt-5.6-luna")
-    # Premium users may schedule any model.
+    assert g["is_premium"] is False
+    assert {m["id"] for m in g["models"] if not m["allowed"]} == {"amazon.nova-pro", "openai.gpt-5.5"}
+    # Premium users may schedule any model, and anyone may delete their schedule.
     premium = {**base, "trader_model": "openai.gpt-5.5", "researcher_model": "amazon.nova-pro"}
     assert client.put("/api/schedule", json=premium, headers=auth(**PREMIUM)).status_code == 200
+    g = client.get("/api/schedule", headers=auth(**PREMIUM)).json()
+    assert (g["trader_model"], g["researcher_model"]) == ("openai.gpt-5.5", "amazon.nova-pro")
+    assert client.delete("/api/schedule", headers=auth()).status_code == 200
 
 
 def test_run_models_follow_premium_and_the_kind_of_run(many_models):
@@ -449,7 +448,7 @@ def test_run_models_follow_premium_and_the_kind_of_run(many_models):
     settings = get_settings()
     assert user_models(account, settings, premium=True) == ("openai.gpt-5.5", "deepseek.v3.2")
     assert user_models(account, settings, premium=True, scheduled=True) == ("amazon.nova-pro", "openai.gpt-oss-120b")
-    # No longer premium: premium-only and non-schedule models fall back to the default.
+    # No longer premium: premium-only models fall back to the default.
     assert user_models(account, settings) == ("openai.gpt-6-luna", "deepseek.v3.2")
     assert user_models(account, settings, scheduled=True) == ("openai.gpt-6-luna", "openai.gpt-oss-120b")
 
@@ -475,7 +474,7 @@ def test_reset_needs_confirmation_and_clears_everything(client, repo, prices):
 
 def test_delete_account_removes_schedule_data_memory_and_clerk_user(client, repo):
     onboard(client)
-    client.put("/api/schedule", json={"enabled": True, "kind": "interval", "minutes": 30}, headers=auth())
+    client.put("/api/schedule", json={"enabled": True, "kind": "interval", "minutes": 30}, headers=auth(premium=True))
     s3 = boto3.client("s3", region_name="us-east-1")
     s3.put_object(Bucket=get_settings().memory_bucket, Key=memory_key("user_alice"), Body=b"db")
     r = client.request("DELETE", "/api/account", json={"confirm": "DELETE"}, headers=auth())

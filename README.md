@@ -141,8 +141,7 @@ Changing a secret and re-running the deploy updates it in AWS Systems Manager Pa
    message in the playground. Until then, runs with those models fail with `model_auth`.
 7. **Mark premium users in Clerk.** In the Clerk dashboard: **Users**, pick the user,
    **Metadata**, **Public**, set `{"premium": true}`, Save. It applies within about a minute.
-   Premium users may pick Amazon Nova Pro and OpenAI GPT-5.5, and any model for scheduled runs;
-   everyone else's scheduled runs use the four lowest-cost models.
+   Only premium users may set a schedule, and only they may pick Amazon Nova Pro and OpenAI GPT-5.5.
 8. Optional, recommended: copy the `GitHubDeployRoleArn` from the job summary into a repository
    **variable** named `AWS_DEPLOY_ROLE_ARN`. Later deploys use short-lived OIDC credentials, and
    you can delete the two AWS key secrets.

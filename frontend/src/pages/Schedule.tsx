@@ -9,6 +9,7 @@ import { RunNowButton } from "./Home";
 const MIN_MINUTES = 15;
 const CUSTOM = "custom";
 const ADVANCED = "advanced";
+export const SCHEDULE_NEEDS_PREMIUM = "Only Premium clients can set the schedule.";
 // New schedules start at once a day: every run pays for Bedrock model and Tavily calls.
 const DEFAULT_PRESET = "daily_open";
 
@@ -83,6 +84,11 @@ export function ScheduleForm({
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
+    // The button stays enabled for everyone; a standard user learns why on click. The API checks too.
+    if (!isPremium) {
+      setError(SCHEDULE_NEEDS_PREMIUM);
+      return;
+    }
     const cfg = build();
     const problem = validateSchedule(cfg);
     setError(problem);
@@ -156,15 +162,10 @@ export function ScheduleForm({
             <select id="schedule-researcher-model" value={researcher} onChange={(e) => setResearcher(e.target.value)}>
               <ModelOptions models={models} />
             </select>
-            {!isPremium && (
-              <span className="hint">
-                Scheduled runs can use the four lowest-cost models. The others work with Run now, and Premium models
-                need a premium account.
-              </span>
-            )}
           </div>
         </>
       )}
+      {!isPremium && <p className="hint">Scheduled runs are for Premium clients. Run now works for everyone.</p>}
       {(error || serverError) && (
         <p className="error" role="alert">
           {error || serverError}
@@ -186,6 +187,7 @@ const STATUS_LABELS: Record<string, [string, string]> = {
   skipped_market_closed: ["Skipped, market closed", ""],
   skipped_locked: ["Skipped, run in progress", ""],
   skipped_limit: ["Skipped, daily limit", "warn"],
+  skipped_not_premium: ["Skipped, needs Premium", "warn"],
   skipped_not_ready: ["Skipped, pick a style first", ""],
   cancelled: ["Cancelled", "warn"],
 };

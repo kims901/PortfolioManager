@@ -219,6 +219,10 @@ Resources:
                   - !GetAtt ResearcherFunction.Arn
                   - !GetAtt TraderFunction.Arn
               - Effect: Allow
+                # A scheduled run for a user who is no longer premium removes their schedule.
+                Action: scheduler:DeleteSchedule
+                Resource: !Sub "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${UserScheduleGroup}/*"
+              - Effect: Allow
                 Sid: BedrockModels
                 Action: bedrock:InvokeModel
                 Resource:
