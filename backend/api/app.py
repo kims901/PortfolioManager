@@ -39,7 +39,10 @@ from backend.shared.auth import Principal
 from backend.shared.clerk import ClerkClient
 from backend.shared.config import (
     DEFAULT_MODEL,
+    INITIAL_BALANCE,
+    MAX_STARTING_CASH,
     MAX_STRATEGY_CHARS,
+    MIN_STARTING_CASH,
     MODEL_LABELS,
     MODEL_PROVIDERS,
     PREMIUM_ONLY_MODELS,
@@ -196,6 +199,8 @@ def styles(_user: Principal = Depends(current_user)) -> list[dict[str, str]]:
 
 class OnboardingBody(BaseModel):
     style: Literal["patience", "bold", "systematic", "crypto"]
+    # Whole dollars of simulated cash to start with; checked below so the message is readable.
+    starting_cash: int | None = None
 
 
 @app.post("/api/onboarding")
@@ -205,11 +210,17 @@ def onboarding(
     repo: Repository = Depends(get_repo),
     prices: PriceService = Depends(get_prices),
 ) -> dict[str, Any]:
+    cash = body.starting_cash if body.starting_cash is not None else int(INITIAL_BALANCE)
+    if not MIN_STARTING_CASH <= cash <= MAX_STARTING_CASH:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Choose a starting amount between ${MIN_STARTING_CASH:,} and ${MAX_STARTING_CASH:,}",
+        )
     repo.ensure_account(user.user_id)
-    if not repo.onboard(user.user_id, body.style, STYLES[body.style]["strategy"]):
+    if not repo.onboard(user.user_id, body.style, STYLES[body.style]["strategy"], Decimal(cash)):
         raise HTTPException(status_code=409, detail="A starting style was already chosen")
     repo.record_value(user.user_id, starting_balance(repo.get_account(user.user_id)), reason="start")
-    return {"onboarded": True, "style": body.style}
+    return {"onboarded": True, "style": body.style, "starting_cash": cash}
 
 
 # ----------------------------------------------------------------------------- dashboard

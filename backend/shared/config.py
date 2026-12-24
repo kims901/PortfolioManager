@@ -55,7 +55,9 @@ MODEL_PROVIDERS = {m.id: m.provider for m in MODEL_OPTIONS}
 PREMIUM_ONLY_MODELS = frozenset({"amazon.nova-pro", "openai.gpt-5.5"})  # never for standard users
 SCHEDULE_NEEDS_PREMIUM = "Only Premium clients can set the schedule."
 
-INITIAL_BALANCE = "25000"  # starting cash for new and reset accounts (kept on the account as starting_balance)
+INITIAL_BALANCE = "25000"  # default starting cash for new and reset accounts (kept on the account as starting_balance)
+MIN_STARTING_CASH = 1_000  # whole dollars a user may choose when picking a starting style
+MAX_STARTING_CASH = 1_000_000
 LEGACY_INITIAL_BALANCE = "10000"  # accounts created before starting_balance was stored began with this
 
 

@@ -149,10 +149,14 @@ class Repository:
             ConditionExpression="attribute_exists(user_id)",
         )
 
-    def onboard(self, user_id: str, style: str, strategy: str) -> bool:
-        """Set the starting style once. Returns False if the user already picked one."""
+    def onboard(self, user_id: str, style: str, strategy: str, starting_cash: Decimal | None = None) -> bool:
+        """Set the starting style once. Returns False if the user already picked one.
+
+        ``starting_cash`` replaces the account's cash and starting balance at the same moment. That
+        is only safe before onboarding, when the account can hold nothing yet (runs skip until a
+        style is picked), and the condition below checks that it holds nothing."""
         now = iso()
-        start = starting_balance(self.find_account(user_id))
+        start = starting_cash if starting_cash is not None else starting_balance(self.find_account(user_id))
         try:
             self.client.transact_write_items(
                 TransactItems=[
@@ -162,9 +166,11 @@ class Repository:
                             "Key": {"user_id": user_id},
                             "UpdateExpression": (
                                 "SET onboarded = :t, #st = :style, strategy = :s, strategy_version = :one, "
-                                "updated_at = :now"
+                                "balance = :b, starting_balance = :b, version = version + :one, updated_at = :now"
                             ),
-                            "ConditionExpression": "attribute_exists(user_id) AND onboarded = :f",
+                            "ConditionExpression": (
+                                "attribute_exists(user_id) AND onboarded = :f AND size(holdings) = :zero"
+                            ),
                             "ExpressionAttributeNames": {"#st": "style"},
                             "ExpressionAttributeValues": {
                                 ":t": True,
@@ -172,6 +178,8 @@ class Repository:
                                 ":style": style,
                                 ":s": strategy,
                                 ":one": 1,
+                                ":zero": 0,
+                                ":b": start,
                                 ":now": now,
                             },
                         }

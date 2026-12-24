@@ -641,3 +641,23 @@ def test_strategy_edit_must_pass_the_guardrails(client, repo):
     r = put("Hold blue chips for the long run. MODEL_DOWN")
     assert r.status_code == 503 and r.json()["detail"].startswith("We couldn't check your strategy")
     assert client.get("/api/strategy", headers=auth()).json() == before
+
+
+def test_user_picks_the_starting_cash_with_the_style(client, repo):
+    client.post("/api/me", headers=auth())
+    for bad in (999, 1_000_001, -5):
+        r = client.post("/api/onboarding", json={"style": "bold", "starting_cash": bad}, headers=auth())
+        assert r.status_code == 422 and r.json()["detail"] == "Choose a starting amount between $1,000 and $1,000,000"
+    r = client.post("/api/onboarding", json={"style": "bold", "starting_cash": 50_000}, headers=auth())
+    assert r.status_code == 200 and r.json()["starting_cash"] == 50_000
+    p = client.get("/api/portfolio", headers=auth()).json()
+    assert p["cash"] == 50_000 and p["starting_cash"] == 50_000 and p["pnl"] == 0
+    assert client.get("/api/strategy", headers=auth()).json()["history"][0]["portfolio_value"] == 50_000
+    # Picked once: a second onboarding can't rewrite the balance.
+    r = client.post("/api/onboarding", json={"style": "bold", "starting_cash": 900_000}, headers=auth())
+    assert r.status_code == 409
+    assert client.get("/api/portfolio", headers=auth()).json()["cash"] == 50_000
+    # After a reset the user picks again; leaving it out gives the $25,000 default.
+    assert client.post("/api/account/reset", json={"confirm": "RESET"}, headers=auth()).status_code == 200
+    assert client.post("/api/onboarding", json={"style": "patience"}, headers=auth()).json()["starting_cash"] == 25_000
+    assert client.get("/api/portfolio", headers=auth()).json()["starting_cash"] == 25_000

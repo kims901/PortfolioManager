@@ -74,7 +74,8 @@ The API only starts a run; the planner owns it from there and always records a f
 | `SELECTABLE_MODELS` | 9 models | What users can pick when `USE_MANY_MODELS` is on |
 | `PREMIUM_ONLY_MODELS` | Amazon Nova Pro, OpenAI GPT-5.5 | Only premium users may pick these, for Run now or a schedule |
 | `SCHEDULE_NEEDS_PREMIUM` | "Only Premium clients can set the schedule." | The API's 403 and the Planner's skip reason when a standard user has a schedule |
-| `INITIAL_BALANCE` | 25000 | Starting simulated cash for new and reset accounts, stored on the account as `starting_balance`. Accounts made before that field have none and count from `LEGACY_INITIAL_BALANCE` (10000) until they reset |
+| `MIN_STARTING_CASH`, `MAX_STARTING_CASH` | 1000, 1000000 | The whole-dollar starting amounts a user may choose with their starting style |
+| `INITIAL_BALANCE` | 25000 | Default starting simulated cash for new and reset accounts, stored on the account as `starting_balance`. Accounts made before that field have none and count from `LEGACY_INITIAL_BALANCE` (10000) until they reset |
 | `SPREAD` | 0.002 | 0.2% price spread applied to every simulated trade |
 | `MAX_TURNS` | 20 | Agent turns per run (fewer turns, fewer tokens; a run that needs more fails with `max_turns`) |
 | `MAX_FOLLOWUP_RESEARCH` | 1 | Extra research calls the trader can make per run |
@@ -99,7 +100,7 @@ The API only starts a run; the planner owns it from there and always records a f
 | `GET /api/health` | Returns ok; the only route with no sign-in |
 | `POST /api/me` | Creates the user’s one account on first call (a conditional write, so two tabs can’t create two), returns `onboarded` and `style` |
 | `GET /api/styles` | The four starting styles |
-| `POST /api/onboarding` | Saves the chosen style and its starting strategy once (409 if already chosen) and records the first chart point at the starting cash |
+| `POST /api/onboarding` | Saves the chosen style, its starting strategy and the starting cash (`starting_cash`, whole dollars from $1,000 to $1,000,000, default $25,000; 422 outside that) once (409 if already chosen), and records the first chart point at that amount. The account's cash and `starting_balance` are set in the same transaction, which also checks the account holds nothing yet. To pick another amount later, the user resets the account |
 | `GET /api/market` | Price source and whether the market is open |
 | `GET /api/portfolio` | Values the holdings at current prices and returns cash, value, P/L, return %, holdings, value history, strategy, appraisal, next mode, market and any active run |
 | `GET /api/trades`, `/api/activity`, `/api/strategy` | Recent trades with rationale, the run log (with a color per event type) plus the active run, and the strategy with its version history |
