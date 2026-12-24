@@ -55,7 +55,7 @@ flowchart LR
    It reads the next mode (`trade` or `rebalance`) from DynamoDB.
 3. Code calculates the performance facts: realized and unrealized profit per position, win rate,
    total return, return since the last strategy change, and recent trade rationales.
-4. One small LLM call (Amazon Nova 2 Lite on Bedrock) picks the research focus (`ResearchFocus`).
+4. One small LLM call (OpenAI GPT-6 Luna on Bedrock) picks the research focus (`ResearchFocus`).
 5. The Planner invokes the **Researcher** Lambda, which locks the user's memory, downloads it to a
    fresh `/tmp` folder, runs Fetch, Tavily and Memory MCP servers, returns a `ResearchBrief`
    with sources and dates, checkpoints and uploads the database with a conditional write, and
@@ -75,7 +75,7 @@ keeps a safety margin so it can always save a final status.
 
 | Agent | Model | Sees | Tools |
 |---|---|---|---|
-| Planner (focus only) | Amazon Nova 2 Lite | strategy, performance facts, mode | none |
+| Planner (focus only) | OpenAI GPT-6 Luna | strategy, performance facts, mode | none |
 | Researcher | the user's model | the research request | Fetch (safe), Tavily `tavily_search`, Memory (libSQL knowledge graph) |
 | Trader | the user's model | strategy, performance facts, brief | Accounts, Push, Market Data (Massive's server or the simulator), Researcher (max 2) |
 

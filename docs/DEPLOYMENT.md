@@ -64,7 +64,7 @@ minimum permissions (`contents: read`, plus `id-token: write` only for the deplo
 |---|---|---|
 | `RUN_EVERY_N_MINUTES` | 60 | Starting value for a custom interval (minimum 15). New schedules default to the "once a day at 9:45 on weekdays" preset |
 | `RUN_EVEN_WHEN_MARKET_IS_CLOSED` | false | When false, the Planner stops before any LLM call if NYSE is closed (simulator mode is always open) |
-| `USE_MANY_MODELS` | true | When true, each user picks a trader model and a researcher model in Settings (Amazon, OpenAI or DeepSeek models on Bedrock). When false, everyone uses Amazon Nova 2 Lite. The planner always uses Amazon Nova 2 Lite |
+| `USE_MANY_MODELS` | true | When true, each user picks a trader model and a researcher model in Settings (Amazon, OpenAI or DeepSeek models on Bedrock). When false, everyone uses OpenAI GPT-6 Luna. The planner always uses GPT-6 Luna. Premium rules are under "Amazon Bedrock" |
 | `DAILY_RUN_CAP` | 24 | Agent runs per user per UTC day |
 | `API_REQUESTS_PER_MINUTE` | 120 | Signed-in API requests per user per minute (429 after that); 0 turns it off |
 | `ENABLE_WAF`, `WAF_RATE_LIMIT` | true, 1000 | Per-IP rate rule on CloudFront (requests per 5 minutes) |
@@ -85,20 +85,49 @@ Lambda's role has `bedrock:InvokeModel` on the models in `MODEL_OPTIONS`
 
 | Model (Settings label) | Bedrock ID | Notes |
 |---|---|---|
-| Amazon Nova 2 Lite | `us.amazon.nova-2-lite-v1:0` | Default and Planner model |
+| Amazon Nova 2 Lite | `us.amazon.nova-2-lite-v1:0` | |
 | Amazon Nova Pro | `us.amazon.nova-pro-v1:0` | |
+| OpenAI GPT-6 Luna | `us.openai.gpt-6-luna` | Default and Planner model. Needs the one-time subscription below; the cheapest GPT model on Bedrock |
 | OpenAI GPT-5.6 Luna | `us.openai.gpt-5.6-luna` | Needs the one-time subscription below |
 | OpenAI GPT-5.5 | `us.openai.gpt-5.5` | Needs the one-time subscription below; much the most expensive |
+| OpenAI gpt-oss-120b | `openai.gpt-oss-120b-1:0` | Open-weight; us-east-1 only; no subscription needed |
+| OpenAI gpt-oss-20b | `openai.gpt-oss-20b-1:0` | Open-weight; us-east-1 only; no subscription needed |
 | DeepSeek V3.2 | `deepseek.v3.2` | Runs in us-east-1 only (no cross-Region profile) |
+| DeepSeek V3.1 | `deepseek.v3-v1:0` | Legacy on Bedrock; AWS retires it on March 30, 2027 |
 
 A `us.` ID is a US cross-Region inference profile: Bedrock may serve a call from us-east-1,
 us-east-2 or us-west-2, so the IAM statement allows the model in any Region. Nova 2 Lite and
 the OpenAI models aren't offered in-Region in us-east-1, which is why profiles are used.
 
+**Models and premium users**
+
+The default model, for new users and the Planner, is OpenAI GPT-6 Luna. Who may pick what:
+
+| | Run now | Scheduled runs |
+|---|---|---|
+| Premium users | every model | every model |
+| Everyone else | every model except Amazon Nova Pro and OpenAI GPT-5.5 | gpt-oss-20b, GPT-6 Luna, gpt-oss-120b, GPT-5.6 Luna |
+
+Settings holds the Run now models and the Schedule page holds the scheduled-run models. The API
+rejects a model the user may not pick (403), the dropdowns show it disabled, and the Planner
+falls back to the default if a saved choice is no longer allowed (for example after someone is
+no longer premium). The lists are `PREMIUM_ONLY_MODELS` and `STANDARD_SCHEDULE_MODELS`
+in `backend/shared/config.py`.
+
+Premium users are marked in Clerk: in the Clerk dashboard, open **Users**, pick the user, and
+under **Metadata**, set **Public** metadata to `{"premium": true}` (remove it, or set `false`, to
+take premium away). Users can't change their own public metadata. Signed-in requests read the
+flag from the session token's `premium` claim, which the app's JWT template carries
+(`scripts/configure_clerk.py` sets it; the deploy runs that script, and locally you run it again
+once after this change). Tokens last 60 seconds, so a change applies within about a minute, with
+no deploy, restart or new sign-in. Runs have no session token, so the Planner asks Clerk's API
+once per run (its role can read `CLERK_SECRET_KEY` for this); if Clerk can't be reached, the run
+goes ahead as a standard user.
+
 **One-time steps in the AWS account**
 
 1. Amazon and DeepSeek models are available by default. Nothing to do.
-2. OpenAI models are sold through AWS Marketplace. The first call subscribes the account, and
+2. OpenAI GPT models (not gpt-oss) are sold through AWS Marketplace. The first call subscribes the account, and
    that call must come from someone with `aws-marketplace:Subscribe`,
    `aws-marketplace:Unsubscribe` and `aws-marketplace:ViewSubscriptions`. The Lambda roles
    don't have these on purpose. As an admin, open each OpenAI model once in the Bedrock console

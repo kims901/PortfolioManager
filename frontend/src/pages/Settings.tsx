@@ -1,7 +1,8 @@
 import { useClerk } from "@clerk/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useState } from "react";
-import { type ModelChoice, useApi } from "../api";
+import { useState } from "react";
+import { useApi } from "../api";
+import { ModelOptions } from "../components/ModelOptions";
 import { Loading } from "../components/AuthGate";
 import { useSettings } from "../hooks";
 
@@ -157,8 +158,9 @@ export function Settings() {
         <section className="card">
           <h2>Models</h2>
           <p className="muted">
-            Choose a model for each role. All of them run on Amazon Bedrock.
-            Changes apply from the next run.
+            Choose a model for each role when you click Run now. All of them run
+            on Amazon Bedrock. Changes apply from the next run. Scheduled runs
+            use the models on the Schedule page.
           </p>
           <div className="field">
             <label htmlFor="trader-model">Trader model</label>
@@ -193,6 +195,11 @@ export function Settings() {
               follow-up questions.
             </span>
           </div>
+          {s.use_many_models && !s.is_premium && (
+            <p className="dim">
+              Models marked Premium are for premium users only.
+            </p>
+          )}
           {!s.use_many_models && (
             <p className="dim">
               This app runs on {s.models[0]?.label ?? s.trader_model} only. Turn
@@ -226,34 +233,5 @@ export function Settings() {
         error={remove.isError ? (remove.error as Error).message : null}
       />
     </div>
-  );
-}
-
-/** The model choices, grouped by provider in the order the API lists them. */
-function ModelOptions({ models }: { models: ModelChoice[] }) {
-  const groups: { provider: string; models: ModelChoice[] }[] = [];
-  for (const m of models) {
-    const provider = m.provider ?? "";
-    const last = groups[groups.length - 1];
-    if (last && last.provider === provider) last.models.push(m);
-    else groups.push({ provider, models: [m] });
-  }
-  return (
-    <>
-      {groups.map((g) => {
-        const options = g.models.map((m) => (
-          <option key={m.id} value={m.id}>
-            {m.label}
-          </option>
-        ));
-        return g.provider ? (
-          <optgroup key={g.provider} label={g.provider}>
-            {options}
-          </optgroup>
-        ) : (
-          <Fragment key="other">{options}</Fragment>
-        );
-      })}
-    </>
   );
 }

@@ -230,6 +230,8 @@ Resources:
                 Resource:
                   - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/OPENAI_API_KEY"
                   - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/MASSIVE_API_KEY"
+                  # Premium status from Clerk for each run (shared/plans.py)
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/CLERK_SECRET_KEY"
               - Effect: Allow
                 Action: kms:Decrypt
                 Resource: "*"
@@ -538,7 +540,7 @@ Resources:
           TRADER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-trader"
           PLANNER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-planner"
           SECRETS_PATH: !Ref SecretsPath
-          SECRET_NAMES: OPENAI_API_KEY,MASSIVE_API_KEY
+          SECRET_NAMES: OPENAI_API_KEY,MASSIVE_API_KEY,CLERK_SECRET_KEY
 
 
   ResearcherLogGroup:

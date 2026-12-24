@@ -47,6 +47,23 @@ class ClerkClient:
                 return UserStatus.GONE
         return UserStatus.UNKNOWN
 
+    def premium(self, user_id: str) -> bool | None:
+        """True or False from the user's public metadata; None when Clerk can't say."""
+        if not self._key:
+            return None
+        try:
+            r = self._http.get(f"{API}/users/{user_id}", headers=self._headers())
+            if r.status_code != 200:
+                return None
+            body = r.json()
+        except (httpx.HTTPError, ValueError):
+            return None
+        if not isinstance(body, dict) or body.get("id") != user_id:
+            return None
+        from backend.shared.plans import premium_from_metadata
+
+        return premium_from_metadata(body.get("public_metadata"))
+
     def delete_user(self, user_id: str) -> bool:
         r = self._http.delete(f"{API}/users/{user_id}", headers=self._headers())
         return r.status_code in (200, 404)
@@ -62,7 +79,8 @@ class ClerkClient:
     def upsert_jwt_template(self, name: str, audience: str, lifetime: int = 60) -> str:
         payload = {
             "name": name,
-            "claims": {"aud": audience},
+            # premium: the user's public metadata flag (see shared/plans.py); false when unset.
+            "claims": {"aud": audience, "premium": "{{user.public_metadata.premium || false}}"},
             "lifetime": lifetime,
             "allowed_clock_skew": 5,
         }

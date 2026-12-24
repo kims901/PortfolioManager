@@ -69,9 +69,9 @@ The API only starts a run; the planner owns it from there and always records a f
 
 | Constant | Value | What it controls |
 | --- | --- | --- |
-| `MODEL_OPTIONS` | 5 models | Each model's app ID, label, provider (Amazon, OpenAI, DeepSeek), Bedrock ID and output token limit |
+| `MODEL_OPTIONS` | 9 models | Each model's app ID, label, provider (Amazon, OpenAI, DeepSeek), Bedrock ID and output token limit |
 | `DEFAULT_MODEL`, `PLANNER_MODEL` | `amazon.nova-2-lite` | The model used when only one is allowed, and the planner’s model |
-| `SELECTABLE_MODELS` | 5 models | What users can pick when `USE_MANY_MODELS` is on |
+| `SELECTABLE_MODELS` | 9 models | What users can pick when `USE_MANY_MODELS` is on |
 | `INITIAL_BALANCE` | 10000 | Starting simulated cash |
 | `SPREAD` | 0.002 | 0.2% price spread applied to every simulated trade |
 | `MAX_TURNS` | 20 | Agent turns per run (fewer turns, fewer tokens; a run that needs more fails with `max_turns`) |
@@ -266,5 +266,5 @@ Run them with `uv run pytest -q` (`./scripts/check.sh` runs them along with lint
 - **Without a Massive key, schedules run around the clock**: the simulator treats the market as always open, so a user’s schedule runs at every interval up to the daily cap (24 by default), and every run spends model and Tavily tokens. With a Massive key, runs outside NYSE hours are skipped before any model call. Set `DAILY_RUN_CAP` and `MONTHLY_BUDGET_USD` in `config/settings.json` with that in mind.
 - **Timeouts must stay in step**: the API Lambda has 29 seconds, the planner 900, the researcher 240 and the trader 560 in `infra/backend.yaml`. The constants in `shared/config.py` are sized to fit inside those, so change both together.
 - **Table keys must match**: `shared/local_infra.py` copies the key schemas from `infra/data.yaml` for tests and local runs. A change to one needs the same change in the other, or tests pass while AWS fails.
-- **`USE_MANY_MODELS`**: on in `config/settings.json`, so users pick from Amazon, OpenAI and DeepSeek models on Bedrock; off, everyone uses Amazon Nova 2 Lite. OpenAI models fail with `model_auth` until the account’s one-time Marketplace subscription is done (see “Amazon Bedrock” in DEPLOYMENT.md).
+- **`USE_MANY_MODELS`**: on in `config/settings.json`, so users pick from Amazon, OpenAI and DeepSeek models on Bedrock; off, everyone uses OpenAI GPT-6 Luna. Premium users (`{"premium": true}` in their Clerk public metadata, see `shared/plans.py`) may pick any model; others can't pick Nova Pro or GPT-5.5, and their scheduled runs use only the four lowest-cost models. OpenAI models fail with `model_auth` until the account’s one-time Marketplace subscription is done (see “Amazon Bedrock” in DEPLOYMENT.md).
 - **Deleted users**: users deleted in the Clerk dashboard are cleaned up by the daily cleanup Lambda, which needs a working `CLERK_SECRET_KEY` and deletes nothing while Clerk is unreachable.

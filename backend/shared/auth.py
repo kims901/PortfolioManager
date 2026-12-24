@@ -28,6 +28,7 @@ class AuthError(Exception):
 class Principal:
     user_id: str
     session_id: str | None
+    premium: bool = False  # from the JWT template's premium claim (Clerk public metadata)
 
 
 def issuer_from_publishable_key(publishable_key: str) -> str:
@@ -83,4 +84,9 @@ class TokenVerifier:
         sub = claims.get("sub")
         if not isinstance(sub, str) or not sub.startswith("user_"):
             raise AuthError("token has no user")
-        return Principal(user_id=sub, session_id=claims.get("sid"))
+        premium = claims.get("premium")
+        return Principal(
+            user_id=sub,
+            session_id=claims.get("sid"),
+            premium=premium is True or str(premium).strip().lower() == "true",
+        )

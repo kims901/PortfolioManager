@@ -147,7 +147,7 @@ an earlier commit.
 
 ## Estimated monthly cost
 
-For one or a few users on the default model, Amazon Nova 2 Lite on Bedrock. New schedules default to once a day at 9:45 on
+For one or a few users on the default model, OpenAI GPT-6 Luna on Bedrock. New schedules default to once a day at 9:45 on
 weekdays (about 21 runs a month); hourly runs during market hours are about 150.
 
 | Item | Estimate |
@@ -157,7 +157,7 @@ weekdays (about 21 runs a month); hourly runs during market hours are about 150.
 | Lambda, API Gateway, DynamoDB, S3, Scheduler, SQS | $0 to $5 (mostly within free tiers) |
 | ECR image storage (last 5 images), CloudWatch logs and alarms | $1 to $3 |
 | **AWS total** | **about $1 to $8** |
-| Bedrock, Amazon Nova 2 Lite (at most 20 agent turns and 1 follow-up research per run) | roughly $0.05 to $0.08 per run: about $1.50 a month once a day, about $10 hourly in market hours |
+| Bedrock, OpenAI GPT-6 Luna (at most 20 agent turns and 1 follow-up research per run) | roughly $0.015 to $0.03 per run: under $1 a month once a day, about $3 hourly in market hours |
 | Tavily | free tier (1,000 credits a month) covers daily runs; paid plans otherwise |
 
 Per-run cost by model, for a typical run of about 100,000 input and 8,000 output tokens (Bedrock
@@ -165,11 +165,15 @@ prices for US inference profiles, December 2026; check current pricing):
 
 | Model | Per run |
 |---|---|
-| Amazon Nova 2 Lite (default) | about $0.06 |
+| Amazon Nova 2 Lite | about $0.06 |
 | Amazon Nova Pro | about $0.11 |
+| OpenAI GPT-6 Luna (default) | about $0.015 |
 | OpenAI GPT-5.6 Luna | about $0.03 |
 | OpenAI GPT-5.5 | about $0.80 |
+| OpenAI gpt-oss-120b | about $0.02 |
+| OpenAI gpt-oss-20b | about $0.01 |
 | DeepSeek V3.2 | about $0.08 |
+| DeepSeek V3.1 | about $0.07 |
 
 Each run in the app shows its real token count. Set `MONTHLY_BUDGET_USD` and `ALARM_EMAIL` for a
 budget alert, and `DAILY_RUN_CAP` to bound model spend per user.

@@ -33,7 +33,16 @@ from backend.api.deps import (
 )
 from backend.shared.auth import Principal
 from backend.shared.clerk import ClerkClient
-from backend.shared.config import INITIAL_BALANCE, MODEL_LABELS, MODEL_PROVIDERS, Settings, user_models
+from backend.shared.config import (
+    DEFAULT_MODEL,
+    INITIAL_BALANCE,
+    MODEL_LABELS,
+    MODEL_PROVIDERS,
+    PREMIUM_ONLY_MODELS,
+    Settings,
+    allowed_models,
+    user_models,
+)
 from backend.shared.db import AccountMissing, Repository, new_id
 from backend.shared.invoke import invoke_async
 from backend.shared.limits import LimitExceeded, Locks, RateLimiter
@@ -42,6 +51,7 @@ from backend.shared.market_hours import is_market_open, next_open
 from backend.shared.memory_store import MemoryStore
 from backend.shared.money import iso, money
 from backend.shared.observability import emit_metric, log_context, new_span_id, setup_logging
+from backend.shared.plans import is_premium
 from backend.shared.schedules import PRESETS, ScheduleConfig, ScheduleManager
 from backend.shared.styles import STYLES, style_list
 
@@ -189,7 +199,7 @@ def portfolio(
     valued = value_holdings(account, prices)
     value = Decimal(valued["portfolio_value"])
     start = Decimal(INITIAL_BALANCE)
-    model, researcher_model = user_models(account, settings)
+    model, researcher_model = user_models(account, settings, premium=is_premium(user))
     simulator = prices.source == "simulator"
     return {
         "onboarded": bool(account.get("onboarded")),
@@ -357,6 +367,37 @@ def run_detail(run_id: str, user: Principal = Depends(current_user), repo: Repos
     return _run_view(run)
 
 
+# ----------------------------------------------------------------------------- plans
+
+
+def _model_choices(settings: Settings, premium: bool, scheduled: bool) -> list[dict[str, Any]]:
+    """Every model, with whether this user may pick it here, so the frontend can grey out the rest."""
+    allowed = set(allowed_models(settings, premium=premium, scheduled=scheduled))
+    shown = allowed_models(settings, premium=True, scheduled=False)
+    return [
+        {
+            "id": m,
+            "label": MODEL_LABELS.get(m, m),
+            "provider": MODEL_PROVIDERS.get(m, ""),
+            "premium_only": m in PREMIUM_ONLY_MODELS,
+            "allowed": m in allowed,
+        }
+        for m in shown
+    ]
+
+
+def _check_model(settings: Settings, chosen: str, premium: bool, scheduled: bool) -> None:
+    if chosen in allowed_models(settings, premium=premium, scheduled=scheduled):
+        return
+    if not settings.use_many_models or chosen not in MODEL_LABELS:
+        raise HTTPException(status_code=400, detail="That model is not available")
+    if chosen in PREMIUM_ONLY_MODELS:
+        raise HTTPException(status_code=403, detail="That model is for premium users only")
+    raise HTTPException(
+        status_code=403, detail="Scheduled runs on the standard plan can use only the four lowest-cost models"
+    )
+
+
 # ----------------------------------------------------------------------------- schedule
 
 
@@ -366,10 +407,17 @@ def get_schedule(
     repo: Repository = Depends(get_repo),
     settings: Settings = Depends(get_app_settings),
 ) -> dict[str, Any]:
-    raw = repo.get_account(user.user_id).get("schedule")
+    account = repo.get_account(user.user_id)
+    raw = account.get("schedule")
     cfg = ScheduleConfig.model_validate(raw) if raw else None
+    premium = is_premium(user)
+    trader_model, researcher_model = user_models(account, settings, premium=premium, scheduled=True)
     return {
         "config": cfg.model_dump() if cfg else None,
+        "is_premium": premium,
+        "models": _model_choices(settings, premium, scheduled=True),
+        "trader_model": trader_model,
+        "researcher_model": researcher_model,
         "next_run": cfg.next_run() if cfg else None,
         "presets": PRESETS,
         "default_minutes": settings.run_every_n_minutes,
@@ -386,9 +434,14 @@ def put_schedule(
     repo: Repository = Depends(get_repo),
     schedules: ScheduleManager = Depends(get_schedules),
     limiter: RateLimiter = Depends(get_limiter),
+    settings: Settings = Depends(get_app_settings),
 ) -> dict[str, Any]:
     limiter.check(user.user_id, "schedule_change")
     repo.get_account(user.user_id)
+    premium = is_premium(user)
+    for chosen in (body.trader_model, body.researcher_model):
+        if chosen is not None:
+            _check_model(settings, chosen, premium, scheduled=True)
     body.updated_at = iso()
     schedules.upsert(user.user_id, body)
     repo.update_settings(user.user_id, schedule=body.model_dump())
@@ -420,15 +473,15 @@ def get_user_settings(
     from backend.shared.secrets import get_secret
 
     account = repo.get_account(user.user_id)
-    trader_model, researcher_model = user_models(account, settings)
+    premium = is_premium(user)
+    trader_model, researcher_model = user_models(account, settings, premium=premium)
     return {
         "use_many_models": settings.use_many_models,
+        "is_premium": premium,
+        "default_model": DEFAULT_MODEL,
         "trader_model": trader_model,
         "researcher_model": researcher_model,
-        "models": [
-            {"id": m, "label": MODEL_LABELS.get(m, m), "provider": MODEL_PROVIDERS.get(m, "")}
-            for m in settings.allowed_models
-        ],
+        "models": _model_choices(settings, premium, scheduled=False),
         "pushover_configured": bool(account.get("pushover_user_key")),
         "push_available": bool(get_secret("PUSHOVER_TOKEN")),
     }
@@ -450,11 +503,11 @@ def put_user_settings(
 ) -> dict[str, Any]:
     limiter.check(user.user_id, "settings_change")
     fields: dict[str, Any] = {}
+    premium = is_premium(user)
     for role in ("trader_model", "researcher_model"):
         chosen = getattr(body, role)
         if chosen is not None:
-            if not settings.use_many_models or chosen not in settings.allowed_models:
-                raise HTTPException(status_code=400, detail="That model is not available")
+            _check_model(settings, chosen, premium, scheduled=False)
             fields[role] = chosen
     if body.pushover_user_key is not None:
         fields["pushover_user_key"] = body.pushover_user_key

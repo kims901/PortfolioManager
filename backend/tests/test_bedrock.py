@@ -59,15 +59,17 @@ def tool_reply(name: str, args: dict[str, Any], use_id: str = "tooluse_1") -> di
 FOCUS = {"focus": "Look at chip makers.", "symbols": ["NVDA"], "reason": "Fits the growth strategy."}
 
 
-def test_every_option_resolves_to_bedrock_and_defaults_are_amazon():
-    assert MODELS_BY_ID[DEFAULT_MODEL].provider == "Amazon"
-    assert MODELS_BY_ID[PLANNER_MODEL].provider == "Amazon"
+def test_every_option_resolves_to_bedrock_and_the_default_is_gpt_6_luna():
+    assert DEFAULT_MODEL == PLANNER_MODEL == "openai.gpt-6-luna"
     assert {m.provider for m in MODEL_OPTIONS} == {"Amazon", "OpenAI", "DeepSeek"}
     for option in MODEL_OPTIONS:
         model = get_model(option.id)
         assert isinstance(model, BedrockConverseModel) and model.option.bedrock_id == option.bedrock_id
     with pytest.raises(UserError):
         get_model("gpt-5.4-mini")
+    # Every Bedrock ID is covered by the BedrockModels IAM statement's patterns.
+    patterns = ("us.amazon.nova-", "us.openai.gpt-", "openai.gpt-", "deepseek.")
+    assert all(m.bedrock_id.startswith(patterns) for m in MODEL_OPTIONS)
 
 
 async def test_structured_output_from_fenced_json():
@@ -75,7 +77,7 @@ async def test_structured_output_from_fenced_json():
     agent = Agent(
         name="Planner",
         instructions="Pick a focus.",
-        model=BedrockConverseModel(MODELS_BY_ID[DEFAULT_MODEL], client=stub),
+        model=BedrockConverseModel(MODELS_BY_ID["amazon.nova-2-lite"], client=stub),
         output_type=ResearchFocus,
     )
     result = await Runner.run(agent, "Strategy: growth.", run_config=NO_TRACE)

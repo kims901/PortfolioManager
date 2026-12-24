@@ -1,5 +1,6 @@
 import { useState } from "react";
-import type { Preset, Run, ScheduleConfig } from "../api";
+import type { ModelChoice, Preset, Run, ScheduleConfig } from "../api";
+import { ModelOptions } from "../components/ModelOptions";
 import { Loading } from "../components/AuthGate";
 import { localTime } from "../format";
 import { useDeleteSchedule, useRuns, useSaveSchedule, useSchedule } from "../hooks";
@@ -46,6 +47,10 @@ export function ScheduleForm({
   onSave,
   saving,
   serverError,
+  models = [],
+  traderModel,
+  researcherModel,
+  isPremium = false,
 }: {
   initial: ScheduleConfig | null;
   presets: Preset[];
@@ -53,6 +58,10 @@ export function ScheduleForm({
   onSave: (cfg: ScheduleConfig) => void;
   saving?: boolean;
   serverError?: string | null;
+  models?: ModelChoice[];
+  traderModel?: string;
+  researcherModel?: string;
+  isPremium?: boolean;
 }) {
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const [preset, setPreset] = useState(presetFor(initial, presets));
@@ -60,12 +69,16 @@ export function ScheduleForm({
   const [cron, setCron] = useState(initial?.cron ?? "0 10-15 ? * MON-FRI *");
   const [timezone, setTimezone] = useState(initial?.timezone ?? "America/New_York");
   const [error, setError] = useState<string | null>(null);
+  const [trader, setTrader] = useState(traderModel ?? "");
+  const [researcher, setResearcher] = useState(researcherModel ?? "");
 
   function build(): ScheduleConfig {
+    const chosen = models.length ? { trader_model: trader || null, researcher_model: researcher || null } : {};
     const p = presets.find((x) => x.id === preset);
-    if (p) return { enabled, kind: p.kind, minutes: p.minutes ?? null, cron: p.cron ?? null, timezone };
-    if (preset === CUSTOM) return { enabled, kind: "interval", minutes: Number(minutes), cron: null, timezone };
-    return { enabled, kind: "cron", minutes: null, cron: cron.trim(), timezone };
+    if (p) return { enabled, kind: p.kind, minutes: p.minutes ?? null, cron: p.cron ?? null, timezone, ...chosen };
+    if (preset === CUSTOM)
+      return { enabled, kind: "interval", minutes: Number(minutes), cron: null, timezone, ...chosen };
+    return { enabled, kind: "cron", minutes: null, cron: cron.trim(), timezone, ...chosen };
   }
 
   function submit(e: React.FormEvent) {
@@ -130,6 +143,28 @@ export function ScheduleForm({
           ))}
         </select>
       </div>
+      {models.length > 1 && (
+        <>
+          <div className="field">
+            <label htmlFor="schedule-trader-model">Trader model for scheduled runs</label>
+            <select id="schedule-trader-model" value={trader} onChange={(e) => setTrader(e.target.value)}>
+              <ModelOptions models={models} />
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="schedule-researcher-model">Researcher model for scheduled runs</label>
+            <select id="schedule-researcher-model" value={researcher} onChange={(e) => setResearcher(e.target.value)}>
+              <ModelOptions models={models} />
+            </select>
+            {!isPremium && (
+              <span className="hint">
+                Scheduled runs can use the four lowest-cost models. The others work with Run now, and Premium models
+                need a premium account.
+              </span>
+            )}
+          </div>
+        </>
+      )}
       {(error || serverError) && (
         <p className="error" role="alert">
           {error || serverError}
@@ -245,6 +280,10 @@ export function Schedule() {
             presets={s.presets}
             defaultMinutes={s.default_minutes}
             onSave={(cfg) => save.mutate(cfg)}
+            models={s.models}
+            traderModel={s.trader_model}
+            researcherModel={s.researcher_model}
+            isPremium={s.is_premium}
             saving={save.isPending}
             serverError={save.isError ? (save.error as Error).message : null}
           />
