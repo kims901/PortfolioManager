@@ -277,6 +277,27 @@ def test_run_events_list_each_agents_work_for_that_run_only(client, repo):
     assert client.get(f"/api/runs/{run_id}/events", headers=auth("user_bob")).status_code == 404
 
 
+def test_clear_activity_deletes_only_the_activity_log(client, repo):
+    onboard(client)
+    repo.write_log("user_alice", "trace", "Run started (trade)", run_id="r-1", agent="planner")
+    repo.write_log("user_bob", "trace", "Bob's line")
+    repo.put_run("user_alice", "r-1", status="succeeded")
+    before = repo.get_account("user_alice")
+    assert client.get("/api/activity", headers=auth()).json()["logs"]
+
+    with mock.patch.object(app_module, "invoke_async"):
+        run_id = client.post("/api/runs", headers=auth()).json()["run_id"]
+    assert client.request("DELETE", "/api/activity", headers=auth()).status_code == 409  # a run is going
+    repo.update_run("user_alice", run_id, status="succeeded")
+
+    r = client.request("DELETE", "/api/activity", headers=auth())
+    assert r.status_code == 200 and r.json() == {"cleared": True}
+    assert client.get("/api/activity", headers=auth()).json()["logs"] == []
+    assert repo.get_run("user_alice", "r-1") is not None  # run history stays
+    assert repo.get_account("user_alice") == before  # account, cash and strategy untouched
+    assert [row["message"] for row in repo.read_logs("user_bob")] == ["Bob's line"]
+
+
 def test_run_now_requires_a_style(client):
     client.post("/api/me", headers=auth())
     assert client.post("/api/runs", headers=auth()).status_code == 409

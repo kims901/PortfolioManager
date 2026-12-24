@@ -142,6 +142,19 @@ export function useCancelRun() {
   });
 }
 
+// Deletes the user's activity log (not trades, holdings or runs).
+export function useClearActivity() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<{ cleared: boolean }>("/api/activity", { method: "DELETE" }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["activity"] });
+      void qc.invalidateQueries({ queryKey: ["run-events"] });
+    },
+  });
+}
+
 export function useSaveSchedule() {
   const api = useApi();
   const qc = useQueryClient();

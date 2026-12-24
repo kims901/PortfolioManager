@@ -11,7 +11,7 @@ import { PortfolioChart } from "../components/PortfolioChart";
 import { RunOverlay } from "../components/RunOverlay";
 import { TradesList } from "../components/TradesList";
 import { money, pct, signedMoney, trend } from "../format";
-import { useActivity, usePortfolio, useRunNow, useTrades } from "../hooks";
+import { useActivity, useClearActivity, usePortfolio, useRunNow, useTrades } from "../hooks";
 
 export function RunNowButton() {
   const run = useRunNow();
@@ -58,6 +58,48 @@ export function RunNowButton() {
           onStart={onStart}
           startPressed={startPressed}
         />
+      )}
+    </div>
+  );
+}
+
+// "Clear activity" on the Activity panel, with a confirm step: it deletes the stored activity
+// log for good (trades, holdings and run history stay).
+export function ClearActivity() {
+  const clear = useClearActivity();
+  const [confirming, setConfirming] = useState(false);
+  const error = clear.isError ? (clear.error instanceof ApiError ? clear.error.message : SERVER_UNREACHABLE) : null;
+  return (
+    <div className="clear-activity">
+      {confirming ? (
+        <span className="row clear-confirm">
+          <span className="muted">Delete all activity? This can't be undone.</span>
+          <button
+            className="btn btn-danger btn-sm"
+            disabled={clear.isPending}
+            onClick={() => clear.mutate(undefined, { onSuccess: () => setConfirming(false) })}
+          >
+            {clear.isPending ? "Clearing…" : "Clear"}
+          </button>
+          <button className="btn btn-ghost btn-sm" disabled={clear.isPending} onClick={() => setConfirming(false)}>
+            Keep
+          </button>
+        </span>
+      ) : (
+        <button
+          className="link-button"
+          onClick={() => {
+            clear.reset();
+            setConfirming(true);
+          }}
+        >
+          Clear activity
+        </button>
+      )}
+      {error && (
+        <span className="error clear-error" role="alert">
+          {error}
+        </span>
       )}
     </div>
   );
@@ -294,7 +336,10 @@ export function Home() {
           <TradesList trades={trades.data ?? []} />
         </section>
         <section className="card" aria-label="Activity">
-          <h2>Activity</h2>
+          <div className="card-head">
+            <h2>Activity</h2>
+            {(activity.data?.logs.length ?? 0) > 0 && <ClearActivity />}
+          </div>
           <ActivityLog rows={activity.data?.logs ?? []} />
         </section>
       </div>
