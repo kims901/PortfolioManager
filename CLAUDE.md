@@ -1,7 +1,7 @@
 # Portfolio Manager
 
 A multi-user web app where each signed-in user has **one** AI trader that researches the
-market and manages a **simulated** $10,000 portfolio. Paper trading only: the app never
+market and manages a **simulated** $25,000 portfolio. Paper trading only: the app never
 connects to a broker or places real orders.
 
 Stack: React + Vite + TypeScript (frontend), FastAPI on Lambda via Mangum (API), OpenAI

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from decimal import Decimal
 from typing import Any
 from unittest import mock
 
@@ -464,7 +465,8 @@ def test_reset_needs_confirmation_and_clears_everything(client, repo, prices):
     assert client.post("/api/account/reset", json={"confirm": "yes"}, headers=auth()).status_code == 400
     assert client.post("/api/account/reset", json={"confirm": "RESET"}, headers=auth()).status_code == 200
     p = client.get("/api/portfolio", headers=auth()).json()
-    assert p["onboarded"] is False and p["cash"] == 10000 and p["holdings"] == []
+    assert p["onboarded"] is False and p["cash"] == 25000 and p["holdings"] == []
+    assert p["starting_cash"] == 25000
     assert client.get("/api/trades", headers=auth()).json() == []
     assert client.get("/api/strategy", headers=auth()).json()["history"] == []
     versions = s3.list_object_versions(Bucket=get_settings().memory_bucket, Prefix="memory/user_alice/")
@@ -555,7 +557,7 @@ def test_user_can_edit_the_strategy(client, repo):
     assert body["current"] == "Buy index funds and hold." and body["version"] == 2
     newest = body["history"][0]
     assert newest["source"] == "user_edit" and newest["reason"] == "Edited by the user: less risk"
-    assert newest["run_id"] is None and newest["portfolio_value"] == 10000
+    assert newest["run_id"] is None and newest["portfolio_value"] == 25000
 
     # The same text again, an empty text, or an edit during a run is refused.
     assert (
@@ -584,3 +586,19 @@ def test_strategy_edit_needs_a_starting_style_and_a_short_text(client):
     onboard(client, "user_carol")
     too_long = "x" * 4001
     assert client.put("/api/strategy", json={"strategy": too_long}, headers=auth("user_carol")).status_code == 422
+
+
+def test_an_older_10000_account_keeps_its_start_until_reset(client, repo):
+    onboard(client)
+    # An account created before starting_balance was stored began with $10,000.
+    repo.accounts.update_item(
+        Key={"user_id": "user_alice"},
+        UpdateExpression="SET balance = :b REMOVE starting_balance",
+        ExpressionAttributeValues={":b": Decimal("10000")},
+    )
+    p = client.get("/api/portfolio", headers=auth()).json()
+    assert p["starting_cash"] == 10000 and p["pnl"] == 0 and p["total_return_pct"] == 0
+    # A reset starts it over at the new amount.
+    assert client.post("/api/account/reset", json={"confirm": "RESET"}, headers=auth()).status_code == 200
+    p = client.get("/api/portfolio", headers=auth()).json()
+    assert p["cash"] == 25000 and p["starting_cash"] == 25000

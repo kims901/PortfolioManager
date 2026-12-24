@@ -31,6 +31,7 @@ export interface Portfolio {
   researcher_model_label: string;
   cash: number;
   portfolio_value: number;
+  starting_cash?: number;
   pnl: number;
   total_return_pct: number;
   holdings: Holding[];

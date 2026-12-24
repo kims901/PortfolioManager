@@ -167,6 +167,7 @@ class PositionFacts(BaseModel):
 
 class PerformanceFacts(BaseModel):
     cash: str
+    starting_balance: str = "10000"
     portfolio_value: str
     total_return_pct: str
     return_since_strategy_change_pct: str | None

@@ -1,7 +1,7 @@
 # Portfolio Manager
 
 Each signed-in user gets **one AI trader** that researches the market and manages a
-**simulated** $10,000 portfolio. It records a written rationale for every trade, alternates
+**simulated** $25,000 portfolio. It records a written rationale for every trade, alternates
 between looking for new opportunities and rebalancing, and rewrites its own strategy based on
 how its trades actually performed.
 

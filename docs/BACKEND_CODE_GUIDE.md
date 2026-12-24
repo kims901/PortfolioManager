@@ -74,7 +74,7 @@ The API only starts a run; the planner owns it from there and always records a f
 | `SELECTABLE_MODELS` | 9 models | What users can pick when `USE_MANY_MODELS` is on |
 | `PREMIUM_ONLY_MODELS` | Amazon Nova Pro, OpenAI GPT-5.5 | Only premium users may pick these, for Run now or a schedule |
 | `SCHEDULE_NEEDS_PREMIUM` | "Only Premium clients can set the schedule." | The API's 403 and the Planner's skip reason when a standard user has a schedule |
-| `INITIAL_BALANCE` | 10000 | Starting simulated cash |
+| `INITIAL_BALANCE` | 25000 | Starting simulated cash for new and reset accounts, stored on the account as `starting_balance`. Accounts made before that field have none and count from `LEGACY_INITIAL_BALANCE` (10000) until they reset |
 | `SPREAD` | 0.002 | 0.2% price spread applied to every simulated trade |
 | `MAX_TURNS` | 20 | Agent turns per run (fewer turns, fewer tokens; a run that needs more fails with `max_turns`) |
 | `MAX_FOLLOWUP_RESEARCH` | 1 | Extra research calls the trader can make per run |
@@ -99,7 +99,7 @@ The API only starts a run; the planner owns it from there and always records a f
 | `GET /api/health` | Returns ok; the only route with no sign-in |
 | `POST /api/me` | Creates the user’s one account on first call (a conditional write, so two tabs can’t create two), returns `onboarded` and `style` |
 | `GET /api/styles` | The four starting styles |
-| `POST /api/onboarding` | Saves the chosen style and its starting strategy once (409 if already chosen) and records the first $10,000 chart point |
+| `POST /api/onboarding` | Saves the chosen style and its starting strategy once (409 if already chosen) and records the first chart point at the starting cash |
 | `GET /api/market` | Price source and whether the market is open |
 | `GET /api/portfolio` | Values the holdings at current prices and returns cash, value, P/L, return %, holdings, value history, strategy, appraisal, next mode, market and any active run |
 | `GET /api/trades`, `/api/activity`, `/api/strategy` | Recent trades with rationale, the run log (with a color per event type) plus the active run, and the strategy with its version history |
@@ -135,7 +135,7 @@ Everything the API, the agents and the MCP servers have in common. None of it kn
 | logs | `sk` | Activity log rows, deleted after 14 days by TTL |
 | limits | `key` | Locks, rate-limit counters, daily run counts, per-run trade counts, trade idempotency keys, all with TTLs |
 
-The most important method is `execute_trade`. It applies the 0.2% spread, checks cash or shares, and then writes one DynamoDB transaction with four parts: update the account only if `version` is unchanged, claim an idempotency key (built from run, side, symbol, quantity and rationale) so a retried tool call can’t trade twice, count the trade against the 10-per-run limit, and store the trade. If another write changed the account first, it re-reads and tries again, up to 5 times. Selling computes realized P/L against the average cost. `ensure_account` creates the account with a conditional write, so it happens exactly once. `onboard` and `change_strategy` are transactions too, guarded so a style is picked once and strategy versions never collide. `reset_account` deletes the user’s trades, history, strategies, runs and logs and puts the account back to $10,000; `delete_user` also clears the limits table and removes the account.
+The most important method is `execute_trade`. It applies the 0.2% spread, checks cash or shares, and then writes one DynamoDB transaction with four parts: update the account only if `version` is unchanged, claim an idempotency key (built from run, side, symbol, quantity and rationale) so a retried tool call can’t trade twice, count the trade against the 10-per-run limit, and store the trade. If another write changed the account first, it re-reads and tries again, up to 5 times. Selling computes realized P/L against the average cost. `ensure_account` creates the account with a conditional write, so it happens exactly once. `onboard` and `change_strategy` are transactions too, guarded so a style is picked once and strategy versions never collide. `reset_account` deletes the user’s trades, history, strategies, runs and logs and puts the account back to `INITIAL_BALANCE` ($25,000); `delete_user` also clears the limits table and removes the account.
 
 **`backend/shared/models.py`**: the Pydantic models passed between parts: `Position`, `Trade`, `TradeResult` and `StrategyChangeResult` (what the accounts tools return), `ResearchFocus`, `Source`, `Finding` and `ResearchBrief`, the request and response objects for each Lambda (`PlannerEvent`, `ResearchRequest`/`ResearchResponse`, `TraderRequest`/`TraderResponse`), and the `PerformanceFacts` the trader learns from. The `Field` descriptions double as instructions to the model for structured output.
 

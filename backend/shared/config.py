@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -54,7 +55,16 @@ MODEL_PROVIDERS = {m.id: m.provider for m in MODEL_OPTIONS}
 PREMIUM_ONLY_MODELS = frozenset({"amazon.nova-pro", "openai.gpt-5.5"})  # never for standard users
 SCHEDULE_NEEDS_PREMIUM = "Only Premium clients can set the schedule."
 
-INITIAL_BALANCE = "10000"
+INITIAL_BALANCE = "25000"  # starting cash for new and reset accounts (kept on the account as starting_balance)
+LEGACY_INITIAL_BALANCE = "10000"  # accounts created before starting_balance was stored began with this
+
+
+def starting_balance(account: dict[str, Any] | None) -> Decimal:
+    """The cash this account started with, for profit and loss. Older accounts have no field: $10,000."""
+    value = (account or {}).get("starting_balance")
+    return Decimal(str(value)) if value is not None else Decimal(LEGACY_INITIAL_BALANCE)
+
+
 SPREAD = "0.002"
 MAX_TURNS = 20  # lower = fewer tokens per run; a run that needs more turns fails with max_turns
 MAX_FOLLOWUP_RESEARCH = 1

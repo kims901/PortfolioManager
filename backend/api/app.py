@@ -37,7 +37,6 @@ from backend.shared.auth import Principal
 from backend.shared.clerk import ClerkClient
 from backend.shared.config import (
     DEFAULT_MODEL,
-    INITIAL_BALANCE,
     MAX_STRATEGY_CHARS,
     MODEL_LABELS,
     MODEL_PROVIDERS,
@@ -45,6 +44,7 @@ from backend.shared.config import (
     SCHEDULE_NEEDS_PREMIUM,
     Settings,
     allowed_models,
+    starting_balance,
     user_models,
 )
 from backend.shared.db import AccountMissing, Repository, new_id
@@ -205,7 +205,7 @@ def onboarding(
     repo.ensure_account(user.user_id)
     if not repo.onboard(user.user_id, body.style, STYLES[body.style]["strategy"]):
         raise HTTPException(status_code=409, detail="A starting style was already chosen")
-    repo.record_value(user.user_id, Decimal(INITIAL_BALANCE), reason="start")
+    repo.record_value(user.user_id, starting_balance(repo.get_account(user.user_id)), reason="start")
     return {"onboarded": True, "style": body.style}
 
 
@@ -230,7 +230,7 @@ def portfolio(
     account = repo.get_account(user.user_id)
     valued = value_holdings(account, prices)
     value = Decimal(valued["portfolio_value"])
-    start = Decimal(INITIAL_BALANCE)
+    start = starting_balance(account)
     model, researcher_model = user_models(account, settings, premium=is_premium(user))
     simulator = prices.source == "simulator"
     return {
@@ -242,6 +242,7 @@ def portfolio(
         "researcher_model_label": MODEL_LABELS.get(researcher_model, researcher_model),
         "cash": _num(valued["cash"]),
         "portfolio_value": _num(value),
+        "starting_cash": _num(start),
         "pnl": _num(money(value - start)),
         "total_return_pct": _num(((value - start) / start * 100).quantize(Decimal("0.01"))),
         "holdings": [{k: (_num(v) if isinstance(v, Decimal) else v) for k, v in h.items()} for h in valued["holdings"]],
