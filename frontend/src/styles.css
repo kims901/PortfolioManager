@@ -220,7 +220,11 @@ img { max-width: 100%; display: block; }
 
 .disclaimer { font-size: 12px; line-height: 1.5; color: var(--fg-dim); margin: 0; }
 
-.main { display: flex; flex-direction: column; min-width: 0; }
+.main { display: flex; flex-direction: column; min-width: 0; background-repeat: repeat; background-size: 260px 260px; background-position: 0 0; }
+/* A faint tile of agent icons (robot, agent network, research lens, candles, route flag, spark,
+   globe) behind the signed-in pages. Cards keep their solid backgrounds, so text stays readable. */
+:root[data-theme="dark"] .main { background-image: url("./assets/agent-pattern-dark.svg"); }
+:root[data-theme="light"] .main { background-image: url("./assets/agent-pattern-light.svg"); }
 .page { padding: 28px 32px 40px; display: flex; flex-direction: column; gap: 20px; max-width: 1360px; width: 100%; }
 
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
