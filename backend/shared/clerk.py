@@ -62,7 +62,12 @@ class ClerkClient:
     def upsert_jwt_template(self, name: str, audience: str, lifetime: int = 60) -> str:
         payload = {
             "name": name,
-            "claims": {"aud": audience},
+            # email and email_verified decide premium access (see shared/plans.py).
+            "claims": {
+                "aud": audience,
+                "email": "{{user.primary_email_address}}",
+                "email_verified": "{{user.email_verified}}",
+            },
             "lifetime": lifetime,
             "allowed_clock_skew": 5,
         }

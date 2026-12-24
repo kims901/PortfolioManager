@@ -51,11 +51,11 @@ Bedrock ID in `backend/shared/config.py` (`MODEL_OPTIONS`).
 
 | App ID | Bedrock ID | Status | Notes |
 |---|---|---|---|
-| `amazon.nova-2-lite` | `us.amazon.nova-2-lite-v1:0` | Active | Default and Planner model. Converse only; no native structured outputs |
+| `amazon.nova-2-lite` | `us.amazon.nova-2-lite-v1:0` | Active | Converse only; no native structured outputs |
 | `amazon.nova-pro` | `us.amazon.nova-pro-v1:0` | Active (first-generation Nova) | Nova 2 Pro is still in preview, so it isn't offered |
 | `openai.gpt-5.6-luna` | `us.openai.gpt-5.6-luna` | Active | OpenAI's fast, low-cost model; the closest match to `gpt-5.4-mini`, which isn't on Bedrock |
 | `openai.gpt-5.5` | `us.openai.gpt-5.5` | Active | Replaces the direct-API `gpt-5.5` |
-| `openai.gpt-6-luna` | `us.openai.gpt-6-luna` | Active | Cheapest GPT model on Bedrock; the nearest match to GPT-5 nano and mini, which are only on OpenAI's own API |
+| `openai.gpt-6-luna` | `us.openai.gpt-6-luna` | Active | Default and Planner model (owner's choice). Cheapest GPT model on Bedrock; the nearest match to GPT-5 nano and mini, which are only on OpenAI's own API |
 | `openai.gpt-oss-120b` | `openai.gpt-oss-120b-1:0` | Active (in-Region only) | Open-weight; no Marketplace subscription |
 | `openai.gpt-oss-20b` | `openai.gpt-oss-20b-1:0` | Active (in-Region only) | Open-weight; no Marketplace subscription |
 | `deepseek.v3.2` | `deepseek.v3.2` | Active (in-Region only) | DeepSeek V4 isn't on Bedrock, so this replaces `deepseek-v4-flash` |

@@ -55,6 +55,8 @@ cd frontend && npm run dev                      # site on :5173, proxies /api to
 - Frontend: TanStack Query for data, polling rules in `src/hooks.ts`; reuse the CSS
   variables in `styles.css` for both themes.
 - Tests mock AWS (moto), Clerk, LLMs (`agents.testing.ScriptedModel`, or a stub Bedrock client) and prices.
+- Premium: `PREMIUM_ONLY_MODELS` and `STANDARD_SCHEDULE_MODELS` (`shared/config.py`) decide who may pick
+  which model; `shared/plans.py` checks `PREMIUM_USER_EMAILS` (a secret, never in git).
 - Models: add or change one in `MODEL_OPTIONS` (`shared/config.py`) and keep the
   `BedrockModels` IAM statement in `infra/backend.yaml` matching its Bedrock ID.
 

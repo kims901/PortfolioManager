@@ -17,6 +17,7 @@ for key in (
     "AWS_PROFILE",
     "BEDROCK_AWS_PROFILE",
     "BEDROCK_REGION",
+    "PREMIUM_USER_EMAILS",
 ):
     os.environ.pop(key, None)
 os.environ.update(

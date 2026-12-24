@@ -43,12 +43,17 @@ MODEL_OPTIONS: tuple[ModelOption, ...] = (
     ModelOption("deepseek.v3.1", "DeepSeek V3.1", "DeepSeek", "deepseek.v3-v1:0"),
 )
 MODELS_BY_ID = {m.id: m for m in MODEL_OPTIONS}
-DEFAULT_MODEL = "amazon.nova-2-lite"
-PLANNER_MODEL = "amazon.nova-2-lite"
+DEFAULT_MODEL = "openai.gpt-6-luna"
+PLANNER_MODEL = "openai.gpt-6-luna"
 # The models a user may pick in /settings when USE_MANY_MODELS is true.
 SELECTABLE_MODELS = [m.id for m in MODEL_OPTIONS]
 MODEL_LABELS = {m.id: m.label for m in MODEL_OPTIONS}
 MODEL_PROVIDERS = {m.id: m.provider for m in MODEL_OPTIONS}
+# Premium users (PREMIUM_USER_EMAILS, see shared/plans.py) may pick any model. Everyone else:
+PREMIUM_ONLY_MODELS = frozenset({"amazon.nova-pro", "openai.gpt-5.5"})  # never for standard users
+STANDARD_SCHEDULE_MODELS = frozenset(  # the only models standard users' scheduled runs may use
+    {"openai.gpt-oss-20b", "openai.gpt-6-luna", "openai.gpt-oss-120b", "openai.gpt-5.6-luna"}
+)
 
 INITIAL_BALANCE = "10000"
 SPREAD = "0.002"
@@ -134,24 +139,37 @@ class Settings:
     researcher_function: str = "researcher"
     trader_function: str = "trader"
 
-    @property
-    def allowed_models(self) -> list[str]:
-        return SELECTABLE_MODELS if self.use_many_models else [DEFAULT_MODEL]
+
+def allowed_models(settings: Settings, *, premium: bool = False, scheduled: bool = False) -> list[str]:
+    """The models a user may pick: for Run now, or for their schedule when scheduled is true."""
+    if not settings.use_many_models:
+        return [DEFAULT_MODEL]
+    if premium:
+        return list(SELECTABLE_MODELS)
+    if scheduled:
+        return [m for m in SELECTABLE_MODELS if m in STANDARD_SCHEDULE_MODELS]
+    return [m for m in SELECTABLE_MODELS if m not in PREMIUM_ONLY_MODELS]
 
 
-def user_models(account: dict[str, Any], settings: Settings) -> tuple[str, str]:
+def user_models(
+    account: dict[str, Any], settings: Settings, *, premium: bool = False, scheduled: bool = False
+) -> tuple[str, str]:
     """Return (trader_model, researcher_model) for an account.
 
-    Each role has its own setting. An older account may only have the single "model"
-    field, which then applies to both roles. Anything not allowed falls back to the default.
+    Run now uses the account's choices; scheduled runs use the schedule's own choices. Each role
+    has its own setting. An older account may only have the single "model" field, which then
+    applies to Run now for both roles. Anything not allowed for this user and kind of run falls
+    back to the default, so removing a premium user takes effect at their next run.
     """
-    legacy = account.get("model")
+    allowed = allowed_models(settings, premium=premium, scheduled=scheduled)
+    source = (account.get("schedule") or {}) if scheduled else account
+    legacy = None if scheduled else account.get("model")
 
     def pick(value: Any) -> str:
         chosen = value or legacy or DEFAULT_MODEL
-        return chosen if chosen in settings.allowed_models else DEFAULT_MODEL
+        return chosen if chosen in allowed else DEFAULT_MODEL
 
-    return pick(account.get("trader_model")), pick(account.get("researcher_model"))
+    return pick(source.get("trader_model")), pick(source.get("researcher_model"))
 
 
 @lru_cache(maxsize=1)

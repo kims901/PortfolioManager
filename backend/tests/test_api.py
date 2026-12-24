@@ -247,38 +247,122 @@ def test_bad_schedules_are_rejected(client, body):
 def test_model_choice_only_when_many_models_enabled(client):
     onboard(client)
     s = client.get("/api/settings", headers=auth()).json()
-    assert s["use_many_models"] is False and [m["id"] for m in s["models"]] == ["amazon.nova-2-lite"]
-    assert s["models"][0] == {"id": "amazon.nova-2-lite", "label": "Amazon Nova 2 Lite", "provider": "Amazon"}
-    assert s["trader_model"] == "amazon.nova-2-lite" and s["researcher_model"] == "amazon.nova-2-lite"
+    assert s["use_many_models"] is False and [m["id"] for m in s["models"]] == ["openai.gpt-6-luna"]
+    assert s["models"][0] == {
+        "id": "openai.gpt-6-luna",
+        "label": "OpenAI GPT-6 Luna",
+        "provider": "OpenAI",
+        "premium_only": False,
+        "allowed": True,
+    }
+    assert s["trader_model"] == "openai.gpt-6-luna" and s["researcher_model"] == "openai.gpt-6-luna"
     assert client.put("/api/settings", json={"trader_model": "openai.gpt-5.5"}, headers=auth()).status_code == 400
     assert client.put("/api/settings", json={"researcher_model": "deepseek.v3.2"}, headers=auth()).status_code == 400
     assert client.put("/api/settings", json={"pushover_user_key": "abc123"}, headers=auth()).status_code == 200
     assert client.get("/api/settings", headers=auth()).json()["pushover_configured"] is True
 
 
-def test_trader_and_researcher_models_are_set_separately(client, repo, monkeypatch):
-    from backend.shared.config import user_models
+@pytest.fixture
+def many_models(monkeypatch):
+    """USE_MANY_MODELS on, and one premium email on the list."""
+    from backend.shared import secrets
 
     monkeypatch.setenv("USE_MANY_MODELS", "true")
+    monkeypatch.setenv("PREMIUM_USER_EMAILS", " Boss@Example.com , other@example.com")
     get_settings.cache_clear()
-    try:
-        onboard(client)
-        body = {"trader_model": "openai.gpt-5.5", "researcher_model": "deepseek.v3.2"}
-        assert client.put("/api/settings", json=body, headers=auth()).status_code == 200
-        s = client.get("/api/settings", headers=auth()).json()
-        assert (s["trader_model"], s["researcher_model"]) == ("openai.gpt-5.5", "deepseek.v3.2")
-        assert [m["provider"] for m in s["models"]] == ["Amazon"] * 2 + ["OpenAI"] * 5 + ["DeepSeek"] * 2
-        p = client.get("/api/portfolio", headers=auth()).json()
-        assert (p["model"], p["researcher_model"]) == ("openai.gpt-5.5", "deepseek.v3.2")
-        assert p["researcher_model_label"] == "DeepSeek V3.2"
-        assert client.put("/api/settings", json={"researcher_model": "not-a-model"}, headers=auth()).status_code == 400
-        # An older account with only the single "model" field uses it for both roles.
-        assert user_models({"model": "openai.gpt-5.5"}, get_settings()) == ("openai.gpt-5.5", "openai.gpt-5.5")
-        # A model saved before the move to Bedrock is no longer offered and falls back to the default.
-        assert user_models({"trader_model": "gpt-5.4-mini"}, get_settings())[0] == "amazon.nova-2-lite"
-    finally:
-        monkeypatch.delenv("USE_MANY_MODELS")
-        get_settings.cache_clear()
+    secrets.reset_cache()
+    yield
+    monkeypatch.delenv("USE_MANY_MODELS")
+    monkeypatch.delenv("PREMIUM_USER_EMAILS")
+    get_settings.cache_clear()
+    secrets.reset_cache()
+
+
+PREMIUM = {"email": "boss@example.com", "email_verified": True}
+
+
+def test_trader_and_researcher_models_are_set_separately(client, repo, many_models):
+    from backend.shared.config import user_models
+
+    onboard(client)
+    body = {"trader_model": "openai.gpt-5.6-luna", "researcher_model": "deepseek.v3.2"}
+    assert client.put("/api/settings", json=body, headers=auth()).status_code == 200
+    s = client.get("/api/settings", headers=auth()).json()
+    assert (s["trader_model"], s["researcher_model"]) == ("openai.gpt-5.6-luna", "deepseek.v3.2")
+    assert [m["provider"] for m in s["models"]] == ["Amazon"] * 2 + ["OpenAI"] * 5 + ["DeepSeek"] * 2
+    p = client.get("/api/portfolio", headers=auth()).json()
+    assert (p["model"], p["researcher_model"]) == ("openai.gpt-5.6-luna", "deepseek.v3.2")
+    assert p["researcher_model_label"] == "DeepSeek V3.2"
+    assert client.put("/api/settings", json={"researcher_model": "not-a-model"}, headers=auth()).status_code == 400
+    # An older account with only the single "model" field uses it for both roles.
+    assert user_models({"model": "deepseek.v3.1"}, get_settings()) == ("deepseek.v3.1", "deepseek.v3.1")
+    # A model saved before the move to Bedrock is no longer offered and falls back to the default.
+    assert user_models({"trader_model": "gpt-5.4-mini"}, get_settings())[0] == "openai.gpt-6-luna"
+
+
+def test_premium_only_models_need_a_verified_premium_email(client, repo, many_models):
+    onboard(client)
+    gpt55 = {"trader_model": "openai.gpt-5.5"}
+    s = client.get("/api/settings", headers=auth()).json()
+    assert s["is_premium"] is False
+    locked = {m["id"] for m in s["models"] if not m["allowed"]}
+    assert locked == {"amazon.nova-pro", "openai.gpt-5.5"}
+    assert client.put("/api/settings", json=gpt55, headers=auth()).status_code == 403
+    # On the list but not verified, or verified but not on the list: still standard.
+    unverified = {"email": "boss@example.com", "email_verified": False}
+    assert client.put("/api/settings", json=gpt55, headers=auth(**unverified)).status_code == 403
+    stranger = {"email": "someone@example.com", "email_verified": True}
+    assert client.put("/api/settings", json=gpt55, headers=auth(**stranger)).status_code == 403
+
+    assert client.get("/api/settings", headers=auth(**PREMIUM)).json()["is_premium"] is True
+    assert client.put("/api/settings", json=gpt55, headers=auth(**PREMIUM)).status_code == 200
+    account = repo.get_account("user_alice")
+    assert account["trader_model"] == "openai.gpt-5.5"
+    assert "boss" not in str(account) and len(account["email_hash"]) == 64  # a hash, never the address
+
+
+def test_standard_schedules_use_only_the_four_lowest_cost_models(client, repo, many_models):
+    onboard(client)
+    base = {"enabled": True, "kind": "interval", "minutes": 60, "timezone": "America/New_York"}
+    g = client.get("/api/schedule", headers=auth()).json()
+    assert {m["id"] for m in g["models"] if m["allowed"]} == {
+        "openai.gpt-oss-20b",
+        "openai.gpt-6-luna",
+        "openai.gpt-oss-120b",
+        "openai.gpt-5.6-luna",
+    }
+    assert g["trader_model"] == "openai.gpt-6-luna"
+    for model in ("deepseek.v3.2", "amazon.nova-2-lite", "openai.gpt-5.5"):
+        r = client.put("/api/schedule", json={**base, "trader_model": model}, headers=auth())
+        assert r.status_code == 403, model
+    ok = {**base, "trader_model": "openai.gpt-oss-20b", "researcher_model": "openai.gpt-5.6-luna"}
+    assert client.put("/api/schedule", json=ok, headers=auth()).status_code == 200
+    g = client.get("/api/schedule", headers=auth()).json()
+    assert (g["trader_model"], g["researcher_model"]) == ("openai.gpt-oss-20b", "openai.gpt-5.6-luna")
+    # Premium users may schedule any model.
+    premium = {**base, "trader_model": "openai.gpt-5.5", "researcher_model": "amazon.nova-pro"}
+    assert client.put("/api/schedule", json=premium, headers=auth(**PREMIUM)).status_code == 200
+
+
+def test_run_models_follow_premium_and_the_kind_of_run(many_models):
+    from backend.shared.config import user_models
+    from backend.shared.plans import email_hash, is_premium
+
+    account = {
+        "trader_model": "openai.gpt-5.5",
+        "researcher_model": "deepseek.v3.2",
+        "schedule": {"trader_model": "amazon.nova-pro", "researcher_model": "openai.gpt-oss-120b"},
+        "email_hash": email_hash("boss@example.com"),
+    }
+    settings = get_settings()
+    assert is_premium(account=account) is True
+    assert user_models(account, settings, premium=True) == ("openai.gpt-5.5", "deepseek.v3.2")
+    assert user_models(account, settings, premium=True, scheduled=True) == ("amazon.nova-pro", "openai.gpt-oss-120b")
+    # Taken off the premium list: premium-only and non-schedule models fall back to the default.
+    standard = {**account, "email_hash": email_hash("ex-boss@example.com")}
+    assert is_premium(account=standard) is False
+    assert user_models(standard, settings) == ("openai.gpt-6-luna", "deepseek.v3.2")
+    assert user_models(standard, settings, scheduled=True) == ("openai.gpt-6-luna", "openai.gpt-oss-120b")
 
 
 def test_reset_needs_confirmation_and_clears_everything(client, repo, prices):

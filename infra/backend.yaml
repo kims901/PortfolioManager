@@ -162,6 +162,7 @@ Resources:
                   - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/CLERK_SECRET_KEY"
                   - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/MASSIVE_API_KEY"
                   - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/PUSHOVER_TOKEN"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/PREMIUM_USER_EMAILS"
               - Effect: Allow
                 Action: kms:Decrypt
                 Resource: "*"
@@ -230,6 +231,7 @@ Resources:
                 Resource:
                   - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/OPENAI_API_KEY"
                   - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/MASSIVE_API_KEY"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/PREMIUM_USER_EMAILS"
               - Effect: Allow
                 Action: kms:Decrypt
                 Resource: "*"
@@ -486,7 +488,7 @@ Resources:
           TRADER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-trader"
           PLANNER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-planner"
           SECRETS_PATH: !Ref SecretsPath
-          SECRET_NAMES: CLERK_SECRET_KEY,MASSIVE_API_KEY,PUSHOVER_TOKEN
+          SECRET_NAMES: CLERK_SECRET_KEY,MASSIVE_API_KEY,PUSHOVER_TOKEN,PREMIUM_USER_EMAILS
           CLERK_ISSUER: !Ref ClerkIssuer
           CLERK_AUDIENCE: !Ref ClerkAudience
           CLERK_AUTHORIZED_PARTIES: !Ref ClerkAuthorizedParties
@@ -538,7 +540,7 @@ Resources:
           TRADER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-trader"
           PLANNER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-planner"
           SECRETS_PATH: !Ref SecretsPath
-          SECRET_NAMES: OPENAI_API_KEY,MASSIVE_API_KEY
+          SECRET_NAMES: OPENAI_API_KEY,MASSIVE_API_KEY,PREMIUM_USER_EMAILS
 
 
   ResearcherLogGroup:

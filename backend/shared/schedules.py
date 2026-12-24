@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import boto3
 from botocore.exceptions import ClientError
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from backend.shared.config import DEFAULT_TIMEZONE, MIN_SCHEDULE_MINUTES, Settings, get_settings
 from backend.shared.money import iso, parse_iso, utc_now
@@ -103,6 +103,9 @@ class ScheduleConfig(BaseModel):
     cron: str | None = None
     timezone: str = DEFAULT_TIMEZONE
     updated_at: str | None = None
+    # Models for scheduled runs; the API checks them against what the user may pick.
+    trader_model: str | None = Field(default=None, max_length=64)
+    researcher_model: str | None = Field(default=None, max_length=64)
 
     @field_validator("timezone")
     @classmethod

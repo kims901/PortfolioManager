@@ -64,7 +64,7 @@ minimum permissions (`contents: read`, plus `id-token: write` only for the deplo
 |---|---|---|
 | `RUN_EVERY_N_MINUTES` | 60 | Starting value for a custom interval (minimum 15). New schedules default to the "once a day at 9:45 on weekdays" preset |
 | `RUN_EVEN_WHEN_MARKET_IS_CLOSED` | false | When false, the Planner stops before any LLM call if NYSE is closed (simulator mode is always open) |
-| `USE_MANY_MODELS` | true | When true, each user picks a trader model and a researcher model in Settings (Amazon, OpenAI or DeepSeek models on Bedrock). When false, everyone uses Amazon Nova 2 Lite. The planner always uses Amazon Nova 2 Lite |
+| `USE_MANY_MODELS` | true | When true, each user picks a trader model and a researcher model in Settings (Amazon, OpenAI or DeepSeek models on Bedrock). When false, everyone uses OpenAI GPT-6 Luna. The planner always uses GPT-6 Luna. Premium rules are under "Amazon Bedrock" |
 | `DAILY_RUN_CAP` | 24 | Agent runs per user per UTC day |
 | `API_REQUESTS_PER_MINUTE` | 120 | Signed-in API requests per user per minute (429 after that); 0 turns it off |
 | `ENABLE_WAF`, `WAF_RATE_LIMIT` | true, 1000 | Per-IP rate rule on CloudFront (requests per 5 minutes) |
@@ -85,9 +85,9 @@ Lambda's role has `bedrock:InvokeModel` on the models in `MODEL_OPTIONS`
 
 | Model (Settings label) | Bedrock ID | Notes |
 |---|---|---|
-| Amazon Nova 2 Lite | `us.amazon.nova-2-lite-v1:0` | Default and Planner model |
+| Amazon Nova 2 Lite | `us.amazon.nova-2-lite-v1:0` | |
 | Amazon Nova Pro | `us.amazon.nova-pro-v1:0` | |
-| OpenAI GPT-6 Luna | `us.openai.gpt-6-luna` | Needs the one-time subscription below; the cheapest GPT model on Bedrock |
+| OpenAI GPT-6 Luna | `us.openai.gpt-6-luna` | Default and Planner model. Needs the one-time subscription below; the cheapest GPT model on Bedrock |
 | OpenAI GPT-5.6 Luna | `us.openai.gpt-5.6-luna` | Needs the one-time subscription below |
 | OpenAI GPT-5.5 | `us.openai.gpt-5.5` | Needs the one-time subscription below; much the most expensive |
 | OpenAI gpt-oss-120b | `openai.gpt-oss-120b-1:0` | Open-weight; us-east-1 only; no subscription needed |
@@ -98,6 +98,28 @@ Lambda's role has `bedrock:InvokeModel` on the models in `MODEL_OPTIONS`
 A `us.` ID is a US cross-Region inference profile: Bedrock may serve a call from us-east-1,
 us-east-2 or us-west-2, so the IAM statement allows the model in any Region. Nova 2 Lite and
 the OpenAI models aren't offered in-Region in us-east-1, which is why profiles are used.
+
+**Models and premium users**
+
+The default model, for new users and the Planner, is OpenAI GPT-6 Luna. Who may pick what:
+
+| | Run now | Scheduled runs |
+|---|---|---|
+| Premium users | every model | every model |
+| Everyone else | every model except Amazon Nova Pro and OpenAI GPT-5.5 | gpt-oss-20b, GPT-6 Luna, gpt-oss-120b, GPT-5.6 Luna |
+
+Settings holds the Run now models and the Schedule page holds the scheduled-run models. The API
+rejects a model the user may not pick (403), the dropdowns show it disabled, and the Planner
+falls back to the default if a saved choice is no longer allowed (for example after someone is
+taken off the premium list). The lists are `PREMIUM_ONLY_MODELS` and `STANDARD_SCHEDULE_MODELS`
+in `backend/shared/config.py`.
+
+Premium users are the emails in the `PREMIUM_USER_EMAILS` GitHub secret (comma-separated;
+`.env` locally), which the deploy writes to Parameter Store like the API keys, so the addresses
+never go into this public repository. A user counts as premium when the verified email in their
+Clerk token is on the list; the Clerk JWT template carries `email` and `email_verified` for
+this (`scripts/configure_clerk.py` sets them, so run it again locally after this change). The
+API saves only a SHA-256 hash of the email on the account, so scheduled runs can be checked too.
 
 **One-time steps in the AWS account**
 

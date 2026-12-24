@@ -43,6 +43,7 @@ from backend.shared.models import (
 )
 from backend.shared.money import iso
 from backend.shared.observability import current_span_id, emit_metric, log_context, setup_logging, span, user_ref
+from backend.shared.plans import is_premium
 from backend.shared.portfolio import facts_text, performance_facts, portfolio_value
 
 log = setup_logging()
@@ -148,7 +149,10 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
     status = "failed"
     stage = "setup"  # which step was running, for the error message and logs
     mode: Mode = "rebalance" if account.get("next_mode") == "rebalance" else "trade"
-    model, researcher_model = user_models(account, settings)
+    # Scheduled runs use the schedule's models; premium comes from the saved email hash.
+    model, researcher_model = user_models(
+        account, settings, premium=is_premium(account=account), scheduled=event.trigger == "schedule"
+    )
     t0 = time.time()
     tokens = 0
     try:

@@ -115,6 +115,7 @@ Add these under **Settings > Secrets and variables > Actions > Secrets**:
 | `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | Yes (use your Clerk **production** instance keys for a public site) |
 | `TAVILY_API_KEY` | Yes |
 | `MASSIVE_API_KEY`, `PUSHOVER_TOKEN`, `OPENAI_API_KEY` (traces only) | Optional |
+| `PREMIUM_USER_EMAILS` | Optional: comma-separated emails of premium users (see "Models and premium users" in docs/DEPLOYMENT.md). Kept as a secret so the addresses stay out of this public repo |
 
 The models need no key: the Lambda roles call Amazon Bedrock with IAM permissions from
 `infra/backend.yaml`.
@@ -147,7 +148,7 @@ an earlier commit.
 
 ## Estimated monthly cost
 
-For one or a few users on the default model, Amazon Nova 2 Lite on Bedrock. New schedules default to once a day at 9:45 on
+For one or a few users on the default model, OpenAI GPT-6 Luna on Bedrock. New schedules default to once a day at 9:45 on
 weekdays (about 21 runs a month); hourly runs during market hours are about 150.
 
 | Item | Estimate |
@@ -157,7 +158,7 @@ weekdays (about 21 runs a month); hourly runs during market hours are about 150.
 | Lambda, API Gateway, DynamoDB, S3, Scheduler, SQS | $0 to $5 (mostly within free tiers) |
 | ECR image storage (last 5 images), CloudWatch logs and alarms | $1 to $3 |
 | **AWS total** | **about $1 to $8** |
-| Bedrock, Amazon Nova 2 Lite (at most 20 agent turns and 1 follow-up research per run) | roughly $0.05 to $0.08 per run: about $1.50 a month once a day, about $10 hourly in market hours |
+| Bedrock, OpenAI GPT-6 Luna (at most 20 agent turns and 1 follow-up research per run) | roughly $0.015 to $0.03 per run: under $1 a month once a day, about $3 hourly in market hours |
 | Tavily | free tier (1,000 credits a month) covers daily runs; paid plans otherwise |
 
 Per-run cost by model, for a typical run of about 100,000 input and 8,000 output tokens (Bedrock
@@ -165,9 +166,9 @@ prices for US inference profiles, December 2026; check current pricing):
 
 | Model | Per run |
 |---|---|
-| Amazon Nova 2 Lite (default) | about $0.06 |
+| Amazon Nova 2 Lite | about $0.06 |
 | Amazon Nova Pro | about $0.11 |
-| OpenAI GPT-6 Luna | about $0.015 |
+| OpenAI GPT-6 Luna (default) | about $0.015 |
 | OpenAI GPT-5.6 Luna | about $0.03 |
 | OpenAI GPT-5.5 | about $0.80 |
 | OpenAI gpt-oss-120b | about $0.02 |

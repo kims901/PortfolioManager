@@ -93,6 +93,8 @@ export interface ScheduleConfig {
   cron: string | null;
   timezone: string;
   updated_at?: string | null;
+  trader_model?: string | null; // models for scheduled runs
+  researcher_model?: string | null;
 }
 
 export interface Preset {
@@ -105,6 +107,10 @@ export interface Preset {
 
 export interface ScheduleResponse {
   config: ScheduleConfig | null;
+  is_premium?: boolean;
+  models?: ModelChoice[];
+  trader_model?: string; // the models scheduled runs will use now
+  researcher_model?: string;
   next_run: string | null;
   presets: Preset[];
   default_minutes: number;
@@ -144,10 +150,13 @@ export interface ModelChoice {
   id: string;
   label: string;
   provider?: string; // Amazon, OpenAI or DeepSeek; the dropdowns group by it
+  premium_only?: boolean; // only premium users may pick it
+  allowed?: boolean; // false: shown, but this user can't pick it here
 }
 
 export interface UserSettings {
   use_many_models: boolean;
+  is_premium?: boolean;
   trader_model: string;
   researcher_model: string;
   models: ModelChoice[];
