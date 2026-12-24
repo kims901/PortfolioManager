@@ -81,6 +81,8 @@ is not needed (market hours, locks, limits, mode, performance numbers, status). 
 pass each other short, validated Pydantic objects, not conversations.
 
 - Planner: code does everything except choosing the research focus (one small LLM call).
+- Strategy guardrails (`shared/strategy_guard.py`): a strategy the user edits passes code checks and
+  one Amazon Nova 2 Lite call before it is saved; if the model can't answer, nothing is saved.
 - Researcher: Fetch, Tavily (`tavily_search` only), Memory. Returns a `ResearchBrief`.
 - Trader: Accounts, Push, Market Data, plus the `Researcher` tool (max 1 follow-up, `MAX_FOLLOWUP_RESEARCH`).
 

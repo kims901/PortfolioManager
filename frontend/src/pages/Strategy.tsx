@@ -107,7 +107,7 @@ export function StrategyEditor({
           className="btn btn-primary"
           disabled={!trimmed || unchanged || edit.isPending}
         >
-          {edit.isPending ? "Saving…" : "Save strategy"}
+          {edit.isPending ? "Checking and saving…" : "Save strategy"}
         </button>
         <button
           type="button"
