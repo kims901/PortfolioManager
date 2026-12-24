@@ -520,3 +520,27 @@ def test_each_user_has_a_per_minute_request_limit(client):
         assert r.status_code == 429 and r.headers["retry-after"] == "45"
         assert client.post("/api/me", headers=auth("user_bob")).status_code == 200  # other users are not affected
         assert client.get("/api/health").status_code == 200  # the public health check is not counted
+
+
+def test_failed_run_shows_support_message_not_technical_error(client, repo):
+    import dataclasses
+
+    from backend.api.deps import get_app_settings
+
+    onboard(client)
+    technical = "Bedrock: ProfileNotFound (no AWS credentials for Bedrock)"
+    repo.put_run("user_alice", "r-fail", status="research_failed", error=technical, error_type="model_auth")
+    repo.put_run("user_alice", "r-stale", status="failed", error="The run stopped.", error_type="stale")
+    repo.put_run("user_alice", "r-closed", status="skipped_market_closed", error="market closed")
+
+    body = client.get("/api/runs/r-fail", headers=auth()).json()
+    assert body["error"] == "Something went wrong with this run. Please call support at xxx-xxx-xxxx."
+    listed = {r["run_id"]: r["error"] for r in client.get("/api/runs", headers=auth()).json()}
+    assert "Bedrock" not in str(listed)
+    assert listed["r-stale"] == "The run stopped."
+    assert listed["r-closed"] == "market closed"
+
+    app.dependency_overrides[get_app_settings] = lambda: dataclasses.replace(get_settings(), support_phone="555-0100")
+    body = client.get("/api/runs/r-fail", headers=auth()).json()
+    assert body["error"] == "Something went wrong with this run. Please call support at 555-0100."
+    assert repo.get_run("user_alice", "r-fail")["error"] == technical  # kept for debugging
