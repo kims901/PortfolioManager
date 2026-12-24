@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from fastapi import Depends, Header, HTTPException
+from fastapi import Depends, Header, HTTPException, Request
 
 from backend.shared.auth import AuthError, Principal, TokenVerifier
 from backend.shared.clerk import ClerkClient
@@ -13,7 +13,10 @@ from backend.shared.db import Repository
 from backend.shared.limits import RateLimiter
 from backend.shared.market_data import PriceService, get_price_service
 from backend.shared.memory_store import MemoryStore
+from backend.shared.observability import setup_logging, user_ref
 from backend.shared.schedules import ScheduleManager
+
+log = setup_logging()
 
 
 @lru_cache(maxsize=1)
@@ -59,13 +62,24 @@ def get_limiter(repo: Repository = Depends(get_repo)) -> RateLimiter:
 
 
 def current_user(
+    request: Request,
     authorization: str | None = Header(default=None),
     verifier: TokenVerifier = Depends(get_verifier),
+    limiter: RateLimiter = Depends(get_limiter),
+    settings: Settings = Depends(get_app_settings),
 ) -> Principal:
-    """The user ID comes only from the verified token, never from the request body or path."""
+    """The user ID comes only from the verified token, never from the request body or path.
+
+    Every signed-in request also counts against the user's per-minute request limit
+    (429 with Retry-After when it is used up).
+    """
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(status_code=401, detail="Sign in required")
     try:
-        return verifier.verify(authorization.split(" ", 1)[1].strip())
+        user = verifier.verify(authorization.split(" ", 1)[1].strip())
     except AuthError as e:
+        log.warning("sign-in rejected", extra={"reason": str(e)})
         raise HTTPException(status_code=401, detail="Sign in required") from e
+    request.state.user_ref = user_ref(user.user_id)
+    limiter.requests(user.user_id, settings.api_requests_per_minute)
+    return user

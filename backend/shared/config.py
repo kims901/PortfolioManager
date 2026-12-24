@@ -86,6 +86,7 @@ class Settings:
     run_even_when_market_is_closed: bool = False
     use_many_models: bool = False
     daily_run_cap: int = 24
+    api_requests_per_minute: int = 120  # per signed-in user; 0 turns the limit off
     accounts_table: str = "pm-accounts"
     trades_table: str = "pm-trades"
     history_table: str = "pm-history"
@@ -136,6 +137,7 @@ def get_settings() -> Settings:
         run_even_when_market_is_closed=_bool("RUN_EVEN_WHEN_MARKET_IS_CLOSED", False),
         use_many_models=_bool("USE_MANY_MODELS", False),
         daily_run_cap=_int("DAILY_RUN_CAP", 24),
+        api_requests_per_minute=_int("API_REQUESTS_PER_MINUTE", 120),
         accounts_table=os.getenv("ACCOUNTS_TABLE", "pm-accounts"),
         trades_table=os.getenv("TRADES_TABLE", "pm-trades"),
         history_table=os.getenv("HISTORY_TABLE", "pm-history"),

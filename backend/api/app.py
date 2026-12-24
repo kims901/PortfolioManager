@@ -2,10 +2,18 @@
 
 Every route except /api/health needs a verified Clerk token, and every query is
 limited to the user in that token.
+
+Each request gets a request ID (API Gateway's, or a new one locally) that is returned in
+the X-Request-ID header and added to every log line written while it runs, plus one
+access line with the route, status and duration. An unexpected error is logged with its
+traceback and answered with a plain 500 that names the request ID, never the details.
 """
 
 from __future__ import annotations
 
+import logging
+import secrets
+import time
 from decimal import Decimal
 from typing import Any, Literal
 
@@ -33,6 +41,7 @@ from backend.shared.market_data import PriceService
 from backend.shared.market_hours import is_market_open, next_open
 from backend.shared.memory_store import MemoryStore
 from backend.shared.money import iso, money
+from backend.shared.observability import emit_metric, log_context, new_span_id, setup_logging
 from backend.shared.schedules import PRESETS, ScheduleConfig, ScheduleManager
 from backend.shared.styles import STYLES, style_list
 
@@ -48,19 +57,54 @@ LOG_COLORS = {
 DEFAULT_LOG_COLOR = "#87CEEB"
 ACTIVE_STATUSES = {"queued", "running"}
 
+log = setup_logging()
 app = FastAPI(title="Portfolio Manager API", docs_url=None, redoc_url=None, openapi_url=None)
 
 
+def _request_id(request: Request) -> str:
+    event = request.scope.get("aws.event") or {}
+    request_id = (event.get("requestContext") or {}).get("requestId") if isinstance(event, dict) else None
+    return str(request_id or secrets.token_hex(8))
+
+
 @app.middleware("http")
-async def no_store(request: Request, call_next: Any) -> Any:
-    response = await call_next(request)
+async def observe(request: Request, call_next: Any) -> Any:
+    """Request ID, access log, catch-all error handling and response headers."""
+    request_id = _request_id(request)
+    started = time.monotonic()
+    with log_context(request_id=request_id, component="api", span_id=new_span_id()):
+        try:
+            response = await call_next(request)
+        except Exception:
+            log.error("unhandled error", exc_info=True, extra={"method": request.method, "path": request.url.path})
+            emit_metric("ApiErrors", 1, Service="api")
+            response = JSONResponse(
+                status_code=500, content={"detail": f"Something went wrong. Reference: {request_id}"}
+            )
+        status = response.status_code
+        route = getattr(request.scope.get("route"), "path", None) or request.url.path
+        level = logging.ERROR if status >= 500 else logging.WARNING if status >= 400 else logging.INFO
+        log.log(
+            level,
+            "request",
+            extra={
+                "method": request.method,
+                "route": route,
+                "status_code": status,
+                "duration_ms": round((time.monotonic() - started) * 1000),
+                "user": getattr(request.state, "user_ref", None),
+            },
+        )
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Request-ID"] = request_id
     return response
 
 
 @app.exception_handler(LimitExceeded)
-async def limit_handler(_request: Request, exc: LimitExceeded) -> JSONResponse:
+async def limit_handler(request: Request, exc: LimitExceeded) -> JSONResponse:
+    log.warning("rate limit reached", extra={"limit": exc.name or "named", "retry_after": exc.retry_after})
+    emit_metric("RateLimited", 1, Service="api")
     return JSONResponse(status_code=429, content={"detail": str(exc)}, headers={"Retry-After": str(exc.retry_after)})
 
 
@@ -256,9 +300,12 @@ def run_now(
         raise LimitExceeded(f"Daily limit of {settings.daily_run_cap} agent runs reached.", retry_after=3600)
     run_id = new_id("r-")
     repo.put_run(user.user_id, run_id, status="queued", trigger="run_now", queued_at=iso())
+    payload = {"user_id": user.user_id, "trigger": "run_now", "run_id": run_id}
     try:
-        invoke_async(settings.planner_function, {"user_id": user.user_id, "trigger": "run_now", "run_id": run_id})
+        with log_context(run_id=run_id):
+            invoke_async(settings.planner_function, payload)
     except Exception as e:
+        log.error("could not start the run", exc_info=True, extra={"run_id": run_id})
         repo.update_run(user.user_id, run_id, status="failed", error="Could not start the run")
         raise HTTPException(status_code=503, detail="Could not start the run") from e
     return {"run_id": run_id, "status": "queued"}
@@ -279,6 +326,7 @@ def _run_view(run: dict[str, Any]) -> dict[str, Any]:
         "brief",
         "appraisal",
         "error",
+        "error_type",
         "trades",
         "followups",
         "tokens",

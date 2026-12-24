@@ -1,6 +1,10 @@
 """Per-user locks and rate limits, stored in the DynamoDB limits table.
 
-API Gateway throttling protects the service as a whole; these protect each user.
+Three layers limit the API (see docs/ARCHITECTURE.md, "Rate limits"):
+AWS WAF limits requests per IP address at CloudFront, API Gateway throttling limits the
+whole API and each costly route, and these per-user limits stop one signed-in user from
+using up the shared budget or running up cost. ``requests`` counts every authenticated
+API call; the named limits below cover the actions that start work or change data.
 """
 
 from __future__ import annotations
@@ -23,12 +27,14 @@ RATE_LIMITS: dict[str, tuple[int, int]] = {
     "reset": (5, 86400),
     "settings_change": (60, 3600),
 }
+API_WINDOW_SECONDS = 60
 
 
 class LimitExceeded(Exception):
-    def __init__(self, message: str, retry_after: int = 60):
+    def __init__(self, message: str, retry_after: int = 60, name: str = ""):
         super().__init__(message)
         self.retry_after = retry_after
+        self.name = name
 
 
 def _conditional_failed(e: ClientError) -> bool:
@@ -107,7 +113,22 @@ class RateLimiter:
         try:
             self._hit(user_id, f"rate#{name}#{bucket}", limit, now + window + 3600)
         except LimitExceeded as e:
-            raise LimitExceeded(str(e), retry_after=retry) from e
+            raise LimitExceeded(str(e), retry_after=retry, name=name) from e
+
+    def requests(self, user_id: str, per_minute: int) -> None:
+        """Count one API request against the user's per-minute budget. 0 turns it off."""
+        if per_minute <= 0:
+            return
+        now = int(time.time())
+        bucket = now // API_WINDOW_SECONDS
+        try:
+            self._hit(user_id, f"api#{bucket}", per_minute, now + API_WINDOW_SECONDS + 300)
+        except LimitExceeded as e:
+            raise LimitExceeded(
+                "Too many requests. Please wait a moment and try again.",
+                retry_after=API_WINDOW_SECONDS - (now % API_WINDOW_SECONDS),
+                name="requests",
+            ) from e
 
     def daily_runs(self, user_id: str, cap: int) -> None:
         """Count one agent run against today's (UTC) cap."""
@@ -115,7 +136,7 @@ class RateLimiter:
         try:
             self._hit(user_id, f"runs#{day}", cap, int(time.time()) + 2 * 86400)
         except LimitExceeded as e:
-            raise LimitExceeded(f"Daily limit of {cap} agent runs reached.") from e
+            raise LimitExceeded(f"Daily limit of {cap} agent runs reached.", name="daily_runs") from e
 
     def runs_today(self, user_id: str) -> int:
         day = datetime.now(UTC).strftime("%Y-%m-%d")

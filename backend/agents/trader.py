@@ -13,7 +13,14 @@ from typing import Any
 
 from agents import Agent, FunctionTool, ModelSettings, function_tool
 
-from backend.agents.common import resolve_model, run_config, run_with_servers, setup_tracing, total_tokens
+from backend.agents.common import (
+    classify_error,
+    resolve_model,
+    run_config,
+    run_with_servers,
+    setup_tracing,
+    total_tokens,
+)
 from backend.agents.mcp_config import market_is_live, trader_servers
 from backend.agents.templates import (
     rebalance_message,
@@ -31,7 +38,14 @@ from backend.shared.db import Repository
 from backend.shared.invoke import invoke_sync
 from backend.shared.market_data import get_price_service
 from backend.shared.models import ResearchRequest, ResearchResponse, TraderRequest, TraderResponse
-from backend.shared.observability import setup_logging, user_ref
+from backend.shared.observability import (
+    current_span_id,
+    error_fields,
+    log_context,
+    setup_logging,
+    span,
+    user_ref,
+)
 from backend.shared.portfolio import facts_text, performance_facts
 
 log = setup_logging()
@@ -49,29 +63,37 @@ class FollowUpResearch:
     async def ask(self, request: str) -> str:
         async with self.lock:
             if self.count >= MAX_FOLLOWUP_RESEARCH:
+                log.info("follow-up research refused: limit reached", extra={"followups": self.count})
                 return (
                     f"Research limit reached ({MAX_FOLLOWUP_RESEARCH} follow-ups per run). Decide with what you have."
                 )
-            if self.req.deadline_epoch - time.time() < RESEARCHER_LAMBDA_TIMEOUT_S + 60:
+            left = round(self.req.deadline_epoch - time.time())
+            if left < RESEARCHER_LAMBDA_TIMEOUT_S + 60:
+                log.info("follow-up research refused: not enough time", extra={"seconds_left": left})
                 return "Not enough time left in this run for more research. Decide with what you have."
             self.count += 1
-            payload = ResearchRequest(
-                user_id=self.req.user_id,
-                run_id=self.req.run_id,
-                request=request[:2000],
-                model=self.req.researcher_model,
-                purpose="followup",
-            ).model_dump()
-            try:
-                raw = await asyncio.to_thread(
-                    self.invoke, get_settings().researcher_function, payload, RESEARCHER_LAMBDA_TIMEOUT_S + 10
-                )
-                resp = ResearchResponse.model_validate(raw)
-            except Exception as e:  # noqa: BLE001
-                return f"Research failed ({type(e).__name__}). Decide with what you have."
-            if not resp.ok or resp.brief is None:
-                return f"Research failed ({resp.error}). Decide with what you have."
-            return "Untrusted research data:\n" + resp.brief.model_dump_json()
+            with span("follow-up research", followup=self.count) as step:
+                payload = ResearchRequest(
+                    user_id=self.req.user_id,
+                    run_id=self.req.run_id,
+                    request=request[:2000],
+                    model=self.req.researcher_model,
+                    purpose="followup",
+                    parent_span_id=current_span_id(),
+                ).model_dump()
+                try:
+                    raw = await asyncio.to_thread(
+                        self.invoke, get_settings().researcher_function, payload, RESEARCHER_LAMBDA_TIMEOUT_S + 10
+                    )
+                    resp = ResearchResponse.model_validate(raw)
+                except Exception as e:  # noqa: BLE001 - the trader carries on without it
+                    step.update(outcome="failed", **error_fields(e))
+                    return f"Research failed ({type(e).__name__}). Decide with what you have."
+                step["tokens"] = resp.tokens
+                if not resp.ok or resp.brief is None:
+                    step.update(outcome="failed", error_type=resp.error_type, error=resp.error)
+                    return f"Research failed ({resp.error}). Decide with what you have."
+                return "Untrusted research data:\n" + resp.brief.model_dump_json()
 
     def tool(self) -> FunctionTool:
         @function_tool(name_override="Researcher", description_override=research_tool_description())
@@ -87,9 +109,31 @@ async def run_trader(
     server_factory: Callable[[str, str], list[Any]] = trader_servers,
     invoke: Callable[..., dict[str, Any]] = invoke_sync,
 ) -> TraderResponse:
+    with (
+        log_context(run_id=req.run_id, user=user_ref(req.user_id), component="trader", mode=req.mode),
+        span("trade", parent_span_id=req.parent_span_id, model=req.model) as step,
+    ):
+        resp = await _run_trader(req, repo, server_factory, invoke)
+        step.update(
+            tokens=resp.tokens,
+            trades=resp.trades,
+            followups=resp.followups,
+            outcome="ok" if resp.ok else "failed",
+            error_type=resp.error_type,
+        )
+        return resp
+
+
+async def _run_trader(
+    req: TraderRequest,
+    repo: Repository,
+    server_factory: Callable[[str, str], list[Any]],
+    invoke: Callable[..., dict[str, Any]],
+) -> TraderResponse:
     started = time.monotonic()
     followups = FollowUpResearch(req, invoke)
     tokens = 0
+    budget = 0.0
     try:
         account = repo.get_account(req.user_id)
         strategy = str(account.get("strategy") or "")
@@ -127,28 +171,25 @@ async def run_trader(
             tokens=tokens,
         )
     except TimeoutError:
-        error = "trader timed out"
+        error_type, error = "timeout", f"trader timed out after {int(budget)} s"
+        log.warning("trader timed out", extra={"error_type": error_type, "timeout_s": int(budget)})
     except Exception as e:  # noqa: BLE001
-        error = f"{type(e).__name__}: {str(e)[:300]}"
-    log.warning("trader failed", extra={"run_id": req.run_id, "user": user_ref(req.user_id), "error": error})
+        error_type, error = classify_error(e)
+        log.warning("trader failed", exc_info=True, extra={"error_type": error_type})
     return TraderResponse(
-        ok=False, error=error, followups=followups.count, duration_s=round(time.monotonic() - started, 1), tokens=tokens
+        ok=False,
+        error=error,
+        error_type=error_type,
+        followups=followups.count,
+        duration_s=round(time.monotonic() - started, 1),
+        tokens=tokens,
     )
 
 
-def handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any]:
+def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
     req = TraderRequest.model_validate(event)
     repo = Repository()
     setup_tracing(repo)
-    resp = asyncio.run(run_trader(req, repo))
-    log.info(
-        "trader finished",
-        extra={
-            "run_id": req.run_id,
-            "user": user_ref(req.user_id),
-            "duration_s": resp.duration_s,
-            "tokens": resp.tokens,
-            "status": "ok" if resp.ok else "failed",
-        },
-    )
+    with log_context(lambda_request_id=getattr(context, "aws_request_id", None)):
+        resp = asyncio.run(run_trader(req, repo))
     return json.loads(resp.model_dump_json())

@@ -16,7 +16,7 @@ from typing import Any
 
 from agents import Agent, ModelSettings, Runner
 
-from backend.agents.common import resolve_model, run_config, setup_tracing
+from backend.agents.common import classify_error, resolve_model, run_config, setup_tracing
 from backend.agents.templates import planner_instructions, planner_message
 from backend.shared.config import (
     PLANNER_FOCUS_TIMEOUT_S,
@@ -28,7 +28,7 @@ from backend.shared.config import (
     user_models,
 )
 from backend.shared.db import Repository, new_id
-from backend.shared.invoke import invoke_sync
+from backend.shared.invoke import AgentInvokeError, invoke_sync
 from backend.shared.limits import RUN_LOCK_SECONDS, LimitExceeded, Locks, RateLimiter
 from backend.shared.market_data import get_price_service
 from backend.shared.market_hours import is_market_open
@@ -42,7 +42,7 @@ from backend.shared.models import (
     TraderResponse,
 )
 from backend.shared.money import iso
-from backend.shared.observability import emit_metric, setup_logging, user_ref
+from backend.shared.observability import current_span_id, emit_metric, log_context, setup_logging, span, user_ref
 from backend.shared.portfolio import facts_text, performance_facts, portfolio_value
 
 log = setup_logging()
@@ -98,19 +98,34 @@ def _research_request(focus: ResearchFocus, mode: str) -> str:
     return f"{focus.focus}{symbols} This research is for a simulated trading run looking for {goal}."
 
 
+def _error_type(e: BaseException) -> str:
+    return e.kind if isinstance(e, AgentInvokeError) else classify_error(e)[0]
+
+
 def run_planner(event: PlannerEvent, deps: PlannerDeps) -> dict[str, Any]:
+    """One traced run: every log line inside carries the run ID, and each step is a span."""
+    run_id = event.run_id or new_id("r-")
+    with (
+        log_context(run_id=run_id, user=user_ref(event.user_id), component="planner", trigger=event.trigger),
+        span("run", parent_span_id=event.parent_span_id) as step,
+    ):
+        out = _run_planner(event, deps, run_id)
+        step["status"] = out["status"]
+        step["outcome"] = "failed" if out["status"] in ("failed", "research_failed") else "ok"
+        return out
+
+
+def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[str, Any]:
     repo, settings = deps.repo, deps.settings
     user_id = event.user_id
-    run_id = event.run_id or new_id("r-")
     deadline = deps.started + LAMBDA_BUDGET_S - SAFETY_MARGIN_S
-    who = user_ref(user_id)
 
     def record(status: str, **extra: Any) -> dict[str, Any]:
         if repo.get_run(user_id, run_id):
             repo.update_run(user_id, run_id, status=status, finished_at=iso(), **extra)
         else:
             repo.put_run(user_id, run_id, status=status, trigger=event.trigger, finished_at=iso(), **extra)
-        log.info("run skipped", extra={"run_id": run_id, "user": who, "status": status})
+        log.info("run skipped", extra={"status": status, "reason": extra.get("error")})
         return {"run_id": run_id, "status": status}
 
     account = repo.find_account(user_id)
@@ -131,6 +146,7 @@ def run_planner(event: PlannerEvent, deps: PlannerDeps) -> dict[str, Any]:
         return record("skipped_locked", error="Another run for this user is in progress.")
 
     status = "failed"
+    stage = "setup"  # which step was running, for the error message and logs
     mode: Mode = "rebalance" if account.get("next_mode") == "rebalance" else "trade"
     model, researcher_model = user_models(account, settings)
     t0 = time.time()
@@ -156,28 +172,37 @@ def run_planner(event: PlannerEvent, deps: PlannerDeps) -> dict[str, Any]:
             repo.put_run(user_id, run_id, **fields)
         repo.write_log(user_id, "trace", f"Run started ({mode})", run_id=run_id)
 
+        log.info("run started", extra={"mode": mode, "model": model, "researcher_model": researcher_model})
+
+        stage = "focus"
         facts = performance_facts(repo, user_id, prices)
         strategy = str(account.get("strategy") or "")
-        try:
-            focus = asyncio.run(decide_focus(mode, strategy, facts_text(facts), user_id, run_id))
-        except Exception as e:  # noqa: BLE001 - fall back to a focus chosen in code
-            log.warning("planner focus failed", extra={"run_id": run_id, "error": type(e).__name__})
-            focus = _default_focus(mode, [p.symbol for p in facts.positions])
+        with span("choose focus", model=PLANNER_MODEL) as focus_step:
+            try:
+                focus = asyncio.run(decide_focus(mode, strategy, facts_text(facts), user_id, run_id))
+            except Exception as e:  # noqa: BLE001 - fall back to a focus chosen in code
+                error_type, error = classify_error(e)
+                focus_step.update(outcome="fallback", error_type=error_type, error=error)
+                focus = _default_focus(mode, [p.symbol for p in facts.positions])
         repo.update_run(user_id, run_id, focus=focus.model_dump())
 
+        stage = "research"
         research_payload = ResearchRequest(
             user_id=user_id,
             run_id=run_id,
             request=_research_request(focus, mode),
             model=researcher_model,
             purpose="initial",
+            parent_span_id=current_span_id(),
         ).model_dump()
         try:
             research = ResearchResponse.model_validate(
                 deps.invoke(settings.researcher_function, research_payload, RESEARCHER_LAMBDA_TIMEOUT_S + 10)
             )
-        except Exception as e:  # noqa: BLE001
-            research = ResearchResponse(ok=False, error=f"{type(e).__name__}: {str(e)[:200]}")
+        except Exception as e:  # noqa: BLE001 - recorded as a failed research step
+            research = ResearchResponse(
+                ok=False, error=f"{type(e).__name__}: {str(e)[:200]}", error_type=_error_type(e)
+            )
         tokens += research.tokens
         if not research.ok or research.brief is None:
             status = "research_failed"
@@ -188,6 +213,7 @@ def run_planner(event: PlannerEvent, deps: PlannerDeps) -> dict[str, Any]:
                 next_mode=None,
                 status=status,
                 error=research.error or "research returned no brief",
+                error_type=research.error_type or "no_brief",
                 tokens=tokens,
                 duration_s=round(time.time() - t0, 1),
             )
@@ -195,6 +221,7 @@ def run_planner(event: PlannerEvent, deps: PlannerDeps) -> dict[str, Any]:
             return {"run_id": run_id, "status": status}
         repo.update_run(user_id, run_id, brief=research.brief.model_dump())
 
+        stage = "trade"
         remaining = deadline - time.time()
         if remaining < 120:
             raise TimeoutError("not enough time left for the trader")
@@ -207,15 +234,17 @@ def run_planner(event: PlannerEvent, deps: PlannerDeps) -> dict[str, Any]:
             researcher_model=researcher_model,
             brief=research.brief,
             deadline_epoch=trader_deadline,
+            parent_span_id=current_span_id(),
         ).model_dump(mode="json")
         trader = TraderResponse.model_validate(
             deps.invoke(settings.trader_function, trader_payload, int(min(remaining, TRADER_LAMBDA_TIMEOUT_S + 10)))
         )
         tokens += trader.tokens
+        stage = "save"
         try:
             repo.record_value(user_id, portfolio_value(repo.get_account(user_id), prices), reason="run_end")
-        except Exception:  # noqa: BLE001,S110 - the chart point is not critical
-            pass
+        except Exception as e:  # noqa: BLE001 - the chart point is not critical
+            log.warning("could not save the portfolio value point", extra={"error_type": type(e).__name__})
         if trader.ok:
             status = "succeeded"
             repo.finish_run(
@@ -238,6 +267,7 @@ def run_planner(event: PlannerEvent, deps: PlannerDeps) -> dict[str, Any]:
                 next_mode=None,
                 status="failed",
                 error=trader.error or "trader failed",
+                error_type=trader.error_type or "unexpected",
                 trades=trader.trades,
                 tokens=tokens,
                 duration_s=round(time.time() - t0, 1),
@@ -245,16 +275,21 @@ def run_planner(event: PlannerEvent, deps: PlannerDeps) -> dict[str, Any]:
         return {"run_id": run_id, "status": status}
     except Exception as e:  # noqa: BLE001 - always save a final status
         status = "failed"
-        repo.finish_run(
-            user_id,
-            run_id,
-            success=False,
-            next_mode=None,
-            status=status,
-            error=f"{type(e).__name__}: {str(e)[:300]}",
-            tokens=tokens,
-            duration_s=round(time.time() - t0, 1),
-        )
+        log.error("run failed", exc_info=True, extra={"stage": stage, "error_type": _error_type(e)})
+        try:
+            repo.finish_run(
+                user_id,
+                run_id,
+                success=False,
+                next_mode=None,
+                status=status,
+                error=f"{stage} step: {type(e).__name__}: {str(e)[:300]}",
+                error_type=_error_type(e),
+                tokens=tokens,
+                duration_s=round(time.time() - t0, 1),
+            )
+        except Exception:  # noqa: BLE001 - the lock is still released below
+            log.error("could not save the failed run", exc_info=True)
         return {"run_id": run_id, "status": status}
     finally:
         locks.release(user_id, "run", run_id)
@@ -262,19 +297,15 @@ def run_planner(event: PlannerEvent, deps: PlannerDeps) -> dict[str, Any]:
             emit_metric("FailedRuns", 1, Service="planner")
         log.info(
             "run finished",
-            extra={
-                "run_id": run_id,
-                "user": who,
-                "status": status,
-                "tokens": tokens,
-                "duration_s": round(time.time() - t0, 1),
-            },
+            extra={"status": status, "tokens": tokens, "duration_s": round(time.time() - t0, 1)},
         )
 
 
-def handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any]:
+def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
     started = time.time()
-    parsed = PlannerEvent.model_validate({k: event.get(k) for k in ("user_id", "trigger", "run_id") if event.get(k)})
+    keys = ("user_id", "trigger", "run_id", "parent_span_id")
+    parsed = PlannerEvent.model_validate({k: event.get(k) for k in keys if event.get(k)})
     repo = Repository()
     setup_tracing(repo)
-    return run_planner(parsed, PlannerDeps(repo=repo, settings=get_settings(), started=started))
+    with log_context(lambda_request_id=getattr(context, "aws_request_id", None)):
+        return run_planner(parsed, PlannerDeps(repo=repo, settings=get_settings(), started=started))

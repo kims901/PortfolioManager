@@ -16,14 +16,21 @@ from typing import Any
 
 from agents import Agent, ModelSettings
 
-from backend.agents.common import resolve_model, run_config, run_with_servers, setup_tracing, total_tokens
+from backend.agents.common import (
+    classify_error,
+    resolve_model,
+    run_config,
+    run_with_servers,
+    setup_tracing,
+    total_tokens,
+)
 from backend.agents.mcp_config import researcher_servers
 from backend.agents.templates import researcher_instructions
 from backend.shared.config import MODEL_CALL_TIMEOUT_S, RESEARCHER_AGENT_TIMEOUT_S
 from backend.shared.db import Repository
 from backend.shared.memory_store import MemoryStore
 from backend.shared.models import ResearchBrief, ResearchRequest, ResearchResponse
-from backend.shared.observability import setup_logging, user_ref
+from backend.shared.observability import log_context, setup_logging, span, user_ref
 
 log = setup_logging()
 
@@ -36,6 +43,24 @@ async def research(
     memory: MemoryStore,
     server_factory: ServerFactory = researcher_servers,
     timeout_s: float = RESEARCHER_AGENT_TIMEOUT_S,
+) -> ResearchResponse:
+    with (
+        log_context(run_id=req.run_id, user=user_ref(req.user_id), component="researcher", purpose=req.purpose),
+        span("research", parent_span_id=req.parent_span_id, model=req.model) as step,
+    ):
+        resp = await _research(req, repo, memory, server_factory, timeout_s)
+        step.update(tokens=resp.tokens, outcome="ok" if resp.ok else "failed", error_type=resp.error_type)
+        if resp.brief is not None:
+            step.update(findings=len(resp.brief.findings), sources=len(resp.brief.sources))
+        return resp
+
+
+async def _research(
+    req: ResearchRequest,
+    repo: Repository,
+    memory: MemoryStore,
+    server_factory: ServerFactory,
+    timeout_s: float,
 ) -> ResearchResponse:
     started = time.monotonic()
     owner = f"{req.run_id}:{secrets.token_hex(4)}"
@@ -64,26 +89,24 @@ async def research(
             brief = result.final_output_as(ResearchBrief)
         return ResearchResponse(ok=True, brief=brief, duration_s=round(time.monotonic() - started, 1), tokens=tokens)
     except TimeoutError:
-        error = f"research timed out after {int(timeout_s)} s"
+        error_type, error = "timeout", f"research timed out after {int(timeout_s)} s"
+        log.warning("research timed out", extra={"error_type": error_type, "timeout_s": int(timeout_s)})
     except Exception as e:  # noqa: BLE001 - reported to the caller as a failed step
-        error = f"{type(e).__name__}: {str(e)[:300]}"
-    log.warning("research failed", extra={"run_id": req.run_id, "user": user_ref(req.user_id), "error": error})
-    return ResearchResponse(ok=False, error=error, duration_s=round(time.monotonic() - started, 1), tokens=tokens)
+        error_type, error = classify_error(e)
+        log.warning("research failed", exc_info=True, extra={"error_type": error_type})
+    return ResearchResponse(
+        ok=False,
+        error=error,
+        error_type=error_type,
+        duration_s=round(time.monotonic() - started, 1),
+        tokens=tokens,
+    )
 
 
-def handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any]:
+def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
     req = ResearchRequest.model_validate(event)
     repo = Repository()
     setup_tracing(repo)
-    resp = asyncio.run(research(req, repo, MemoryStore(repo)))
-    log.info(
-        "research finished",
-        extra={
-            "run_id": req.run_id,
-            "user": user_ref(req.user_id),
-            "duration_s": resp.duration_s,
-            "tokens": resp.tokens,
-            "status": "ok" if resp.ok else "failed",
-        },
-    )
+    with log_context(lambda_request_id=getattr(context, "aws_request_id", None)):
+        resp = asyncio.run(research(req, repo, MemoryStore(repo)))
     return resp.model_dump(mode="json")
