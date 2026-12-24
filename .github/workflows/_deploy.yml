@@ -226,6 +226,7 @@ jobs:
               --param "RunEvenWhenMarketIsClosed=${RUN_EVEN_WHEN_MARKET_IS_CLOSED}" \
               --param "UseManyModels=${USE_MANY_MODELS}" \
               --param "DailyRunCap=${DAILY_RUN_CAP}" \
+              --param "ApiRequestsPerMinute=${API_REQUESTS_PER_MINUTE}" \
               --param "AgentReservedConcurrency=${AGENT_RESERVED_CONCURRENCY}" \
               --param "LogRetentionDays=${LOG_RETENTION_DAYS}" \
               --param "AlarmEmail=${ALARM_EMAIL}" \

@@ -49,6 +49,9 @@ cd frontend && npm run dev                      # site on :5173, proxies /api to
 - MCP tools return structured Pydantic results, never text pretending to be a number.
 - The model's run settings: `MAX_TURNS = 30`, no automatic retries, timeouts in
   `backend/shared/config.py` sized so a full run fits Lambda's 15 minutes.
+- Logging: use `log` with `extra={...}` fields, never string-built secrets. Wrap a new step in
+  `observability.span(...)` and call other Lambdas only through `shared/invoke.py`, so the
+  run ID and span IDs follow the work (see "Logging and tracing" in docs/ARCHITECTURE.md).
 - Frontend: TanStack Query for data, polling rules in `src/hooks.ts`; reuse the CSS
   variables in `styles.css` for both themes.
 - Tests mock AWS (moto), Clerk, LLMs (`agents.testing.ScriptedModel`) and prices.

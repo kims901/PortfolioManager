@@ -6,6 +6,7 @@
   "RUN_EVEN_WHEN_MARKET_IS_CLOSED": false,
   "USE_MANY_MODELS": false,
   "DAILY_RUN_CAP": 24,
+  "API_REQUESTS_PER_MINUTE": 120,
   "CLERK_JWT_TEMPLATE": "portfolio-manager",
   "CLERK_AUDIENCE": "portfolio-manager-api",
   "ENABLE_WAF": true,

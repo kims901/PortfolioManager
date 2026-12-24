@@ -108,7 +108,7 @@ Each function has its own IAM role (under `/portfolio-manager/`) with only what 
 
 ### API Gateway
 
-An HTTP API with one Lambda proxy integration (29-second limit) and a JWT authorizer that checks the Clerk token’s issuer and audience before the Lambda runs. `GET /api/health` is the only route with no authorizer; `ANY /api/{proxy+}` covers the rest. Throttling is 25 requests per second with a burst of 50 overall, and tighter on the routes that cost money or touch AWS: `POST /api/runs` 1 per second (burst 3), and saving or deleting a schedule 2 per second (burst 5). Access logs record the request ID, IP, route, status, latency and any authorizer error, which is the first place to look if every call returns 401.
+An HTTP API with one Lambda proxy integration (29-second limit) and a JWT authorizer that checks the Clerk token’s issuer and audience before the Lambda runs. `GET /api/health` is the only route with no authorizer; `ANY /api/{proxy+}` covers the rest. Throttling is 25 requests per second with a burst of 50 overall, and tighter on the routes that cost money or touch AWS: `POST /api/runs` 1 per second (burst 3), and saving or deleting a schedule 2 per second (burst 5). The public health check, the only route without sign-in, gets 5 per second (burst 10). These limits are shared by all users, so the API also limits each signed-in user to `API_REQUESTS_PER_MINUTE` requests a minute (120 by default, the `ApiRequestsPerMinute` parameter), counted in the limits table. Access logs record the request ID, IP, route, status, latency and any authorizer error, which is the first place to look if every call returns 401.
 
 ### Schedules and failure handling
 
@@ -119,7 +119,7 @@ An HTTP API with one Lambda proxy integration (29-second limit) and a JWT author
 
 ### Alarms and budget
 
-An SNS topic, with an email subscription only if `ALARM_EMAIL` is set (AWS sends a confirmation email you have to click). Alarms fire on: one or more `FailedRuns` (the metric the planner emits) in 5 minutes, any message in the dead-letter queue, and errors in each of the five Lambdas. With `MONTHLY_BUDGET_USD` above 0 and an alarm email, an AWS Budgets alert emails you at 80% of the actual monthly cost and when the forecast passes 100%.
+An SNS topic, with an email subscription only if `ALARM_EMAIL` is set (AWS sends a confirmation email you have to click). Alarms fire on: one or more `FailedRuns` (the metric the planner emits) in 5 minutes, any message in the dead-letter queue, and errors in each of the five Lambdas. The code also emits `AgentCallErrors`, `RateLimited` and `ApiErrors` metrics, which have no alarms yet; docs/ARCHITECTURE.md (“Logging and tracing”) shows how to follow one run through all the Lambdas’ logs. With `MONTHLY_BUDGET_USD` above 0 and an alarm email, an AWS Budgets alert emails you at 80% of the actual monthly cost and when the forecast passes 100%.
 
 Outputs: the API endpoint and domain (which the frontend stack uses as CloudFront’s `/api/*` origin), the planner ARN, the schedule group name and the architecture.
 

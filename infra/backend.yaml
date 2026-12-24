@@ -48,6 +48,11 @@ Parameters:
     Type: Number
     Default: 24
     MinValue: 1
+  ApiRequestsPerMinute:
+    Type: Number
+    Default: 120
+    MinValue: 0
+    Description: Signed-in API requests each user may make per minute (checked in the API). 0 turns it off.
   AgentReservedConcurrency:
     Type: Number
     Default: 0
@@ -397,6 +402,7 @@ Resources:
           RUN_EVEN_WHEN_MARKET_IS_CLOSED: !Ref RunEvenWhenMarketIsClosed
           USE_MANY_MODELS: !Ref UseManyModels
           DAILY_RUN_CAP: !Ref DailyRunCap
+          API_REQUESTS_PER_MINUTE: !Ref ApiRequestsPerMinute
           SCHEDULE_GROUP: !Ref UserScheduleGroup
           RESEARCHER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-researcher"
           TRADER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-trader"
@@ -765,6 +771,10 @@ Resources:
         ThrottlingRateLimit: !Ref ApiThrottleRate
         ThrottlingBurstLimit: !Ref ApiThrottleBurst
       RouteSettings:
+        # The only route without sign-in, so it gets its own small budget.
+        GET /api/health:
+          ThrottlingRateLimit: 5
+          ThrottlingBurstLimit: 10
         POST /api/runs:
           ThrottlingRateLimit: 1
           ThrottlingBurstLimit: 3

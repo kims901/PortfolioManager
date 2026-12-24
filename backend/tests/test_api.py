@@ -309,3 +309,36 @@ def test_delete_account_removes_schedule_data_memory_and_clerk_user(client, repo
         boto3.client("scheduler", region_name="us-east-1").get_schedule(
             Name=schedule_name("user_alice"), GroupName=get_settings().schedule_group
         )
+
+
+# ---------------------------------------------------------------- request IDs, errors and rate limits
+
+
+def test_every_response_has_a_request_id(client):
+    assert client.get("/api/health").headers["x-request-id"]
+    assert client.get("/api/portfolio").headers["x-request-id"]  # 401s too
+
+
+def test_an_unexpected_error_is_a_plain_500_with_the_request_id(client):
+    onboard(client)
+    with mock.patch("backend.shared.db.Repository.list_trades", side_effect=RuntimeError("table gone")):
+        r = client.get("/api/trades", headers=auth())
+    assert r.status_code == 500
+    assert r.json()["detail"] == f"Something went wrong. Reference: {r.headers['x-request-id']}"
+    assert "table gone" not in r.text
+
+
+def test_each_user_has_a_per_minute_request_limit(client):
+    import dataclasses
+
+    from backend.api.deps import get_app_settings
+
+    app.dependency_overrides[get_app_settings] = lambda: dataclasses.replace(get_settings(), api_requests_per_minute=3)
+    clock = mock.Mock(time=lambda: 1_800_000_015.0)  # one fixed minute window, 45 s before it ends
+    with mock.patch("backend.shared.limits.time", clock):
+        for _ in range(3):
+            assert client.post("/api/me", headers=auth()).status_code == 200
+        r = client.post("/api/me", headers=auth())
+        assert r.status_code == 429 and r.headers["retry-after"] == "45"
+        assert client.post("/api/me", headers=auth("user_bob")).status_code == 200  # other users are not affected
+        assert client.get("/api/health").status_code == 200  # the public health check is not counted

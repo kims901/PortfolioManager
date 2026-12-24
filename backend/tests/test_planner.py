@@ -114,3 +114,37 @@ def test_not_onboarded_user_is_skipped(repo, prices, planner_model):
     repo.ensure_account("user_new")
     out = run_planner(PlannerEvent(user_id="user_new"), _deps(repo, FakeLambdas()))
     assert out["status"] == "skipped_not_ready"
+
+
+def test_each_agent_call_carries_the_run_and_the_calling_step(repo, prices, onboarded, planner_model):
+    fake = FakeLambdas()
+    out = run_planner(PlannerEvent(user_id=onboarded, parent_span_id="api-span"), _deps(repo, fake))
+    research, trade = (p for _, p in fake.calls)
+    assert research["run_id"] == trade["run_id"] == out["run_id"]
+    assert research["parent_span_id"] and research["parent_span_id"] == trade["parent_span_id"]
+
+
+def test_a_failed_agent_call_is_recorded_with_its_step_and_kind(repo, prices, onboarded, planner_model):
+    from backend.shared.invoke import AgentInvokeError
+
+    class TraderTimesOut(FakeLambdas):
+        def __call__(self, function: str, payload: dict[str, Any], timeout: int) -> dict[str, Any]:
+            if function == get_settings().trader_function:
+                raise AgentInvokeError(function, "timeout", "no answer before the read timeout")
+            return super().__call__(function, payload, timeout)
+
+    out = run_planner(PlannerEvent(user_id=onboarded), _deps(repo, TraderTimesOut()))
+    run = repo.get_run(onboarded, out["run_id"])
+    assert out["status"] == run["status"] == "failed"
+    assert run["error"].startswith("trade step: AgentInvokeError") and run["error_type"] == "timeout"
+    assert Locks(repo).holder(onboarded, "run") is None
+
+
+def test_failed_research_keeps_its_error_kind(repo, prices, onboarded, planner_model):
+    class ResearchTimesOut(FakeLambdas):
+        def __call__(self, function: str, payload: dict[str, Any], timeout: int) -> dict[str, Any]:
+            self.calls.append((function, payload))
+            return {"ok": False, "error": "research timed out after 170 s", "error_type": "timeout"}
+
+    out = run_planner(PlannerEvent(user_id=onboarded), _deps(repo, ResearchTimesOut()))
+    assert repo.get_run(onboarded, out["run_id"])["error_type"] == "timeout"

@@ -108,9 +108,45 @@ never lost or doubled.
   LLM.
 - The Fetch server refuses private, loopback, link-local, multicast and cloud-metadata addresses,
   checks again at connect time and after every redirect, and stops reading after 2 MB.
-- Rate limits: API Gateway throttling (stricter for Run now and schedule changes), optional WAF
-  per-IP rule, and per-user limits in DynamoDB (Run now per hour, schedule changes, resets, a
-  daily cap on agent runs).
+- Rate limits, in three layers:
+  1. AWS WAF on CloudFront (optional, on by default): requests per IP address in any 5 minutes.
+  2. API Gateway throttling for the whole API (25 a second, burst 50), tighter for Run now and
+     schedule changes, and 5 a second for the public health check.
+  3. Per-user limits in the API, stored in the DynamoDB limits table: every signed-in request
+     counts against `API_REQUESTS_PER_MINUTE` (120 by default, about four times what the site
+     uses while a run is being watched), plus Run now per hour, schedule and settings changes,
+     resets and the daily cap on agent runs. A limit answers 429 with `Retry-After`.
+  The first two protect the service as a whole; the third stops one user, or one leaked token,
+  from using up the shared budget for everyone else.
+
+## Logging and tracing
+
+Every log line is one JSON object (`backend/shared/observability.py`), so CloudWatch Logs
+Insights can filter on any field. Secrets and tokens are redacted, users appear only as a
+short hash (`user`), and prompts and model output are never logged.
+
+- **One ID per run.** The run ID is the trace ID. The API, Planner, Researcher and Trader add it
+  to every line they write during a run, so one query shows the whole run across four Lambdas:
+  `fields time, component, message, duration_ms, outcome, error_type | filter run_id = "r-..." | sort time`.
+- **Spans.** Each step (`run`, `choose focus`, `agent call`, `research`, `trade`,
+  `follow-up research`) logs a `started` and a `finished` or `failed` line with its own
+  `span_id`, its caller's `parent_span_id`, `duration_ms` and `outcome`. The caller's span ID
+  travels inside the Lambda payload, so the researcher's lines point back to the planner or
+  trader step that asked for the research.
+- **Agent internals.** A trace processor writes one line per finished agent turn, model call
+  (with tokens), tool call and MCP tool listing, with its duration and any error. The same
+  events still go to the user's activity log, and to the OpenAI Traces page, where all traces of
+  one run share the run ID as their group.
+- **API requests.** Each request gets API Gateway's request ID (returned as `X-Request-ID`) and
+  one access line with route, status, duration and user hash. An unexpected error is logged with
+  its traceback and answered with a plain 500 that names the request ID.
+- **Errors.** Agent calls fail with a kind (`timeout`, `throttled`, `unreachable`,
+  `function_error`, ...) and agent runs with an `error_type` (`timeout`, `max_turns`,
+  `model_rate_limited`, `tool_server_error`, ...). The run record stores `error_type` and an
+  error message that names the step (`research`, `trade`, ...). A Lambda invoke that AWS
+  refused before it started is tried once more; nothing else is retried.
+- **Metrics** (Embedded Metric Format, namespace `PortfolioManager`): `FailedRuns`,
+  `AgentCallErrors` (per target Lambda), `RateLimited` and `ApiErrors`.
 
 ## Stacks
 

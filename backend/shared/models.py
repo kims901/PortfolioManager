@@ -121,12 +121,14 @@ class ResearchRequest(BaseModel):
     request: str
     model: str
     purpose: Literal["initial", "followup"] = "initial"
+    parent_span_id: str | None = None  # tracing: the caller's step (see observability.span)
 
 
 class ResearchResponse(BaseModel):
     ok: bool
     brief: ResearchBrief | None = None
     error: str | None = None
+    error_type: str | None = None  # timeout, max_turns, model_error, tool_error, unexpected
     duration_s: float = 0
     tokens: int = 0
 
@@ -139,6 +141,7 @@ class TraderRequest(BaseModel):
     researcher_model: str  # used for the trader's follow-up research questions
     brief: ResearchBrief
     deadline_epoch: float
+    parent_span_id: str | None = None
 
 
 class TraderResponse(BaseModel):
@@ -147,6 +150,7 @@ class TraderResponse(BaseModel):
     trades: int = 0
     followups: int = 0
     error: str | None = None
+    error_type: str | None = None
     duration_s: float = 0
     tokens: int = 0
 
@@ -180,3 +184,4 @@ class PlannerEvent(BaseModel):
     user_id: str
     trigger: Trigger = "schedule"
     run_id: str | None = None
+    parent_span_id: str | None = None
