@@ -114,9 +114,20 @@ falls back to the default if a saved choice is no longer allowed (for example af
 taken off the premium list). The lists are `PREMIUM_ONLY_MODELS` and `STANDARD_SCHEDULE_MODELS`
 in `backend/shared/config.py`.
 
-Premium users are the emails in the `PREMIUM_USER_EMAILS` GitHub secret (comma-separated;
-`.env` locally), which the deploy writes to Parameter Store like the API keys, so the addresses
-never go into this public repository. A user counts as premium when the verified email in their
+Premium users are the comma-separated emails in the Parameter Store parameter
+`/portfolio-manager/secrets/PREMIUM_USER_EMAILS` (SecureString; `PREMIUM_USER_EMAILS` in `.env`
+locally), so the addresses never go into this public repository. The API and Planner read it
+when needed and cache it for 60 seconds, so a change takes effect within a minute, with no
+deploy or restart. To set or change the list (this replaces the whole value):
+
+```bash
+aws ssm put-parameter --name /portfolio-manager/secrets/PREMIUM_USER_EMAILS \
+  --type SecureString --overwrite --value "you@example.com,someone@example.com"
+```
+
+Or edit the parameter in the Systems Manager console under Parameter Store. The deploy creates
+it once from an optional `PREMIUM_USER_EMAILS` GitHub secret and never changes it after that.
+With no parameter, nobody is premium. A user counts as premium when the verified email in their
 Clerk token is on the list; the Clerk JWT template carries `email` and `email_verified` for
 this (`scripts/configure_clerk.py` sets them, so run it again locally after this change). The
 API saves only a SHA-256 hash of the email on the account, so scheduled runs can be checked too.

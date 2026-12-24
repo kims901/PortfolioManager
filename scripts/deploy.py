@@ -236,13 +236,32 @@ def oidc_provider() -> str:
     return ""
 
 
-def put_secrets(path: str, names: list[str]) -> int:
-    """Write API keys from the environment to Parameter Store. Never prints a value."""
+def put_secrets(path: str, names: list[str], create_only: bool = False) -> int:
+    """Write API keys from the environment to Parameter Store. Never prints a value.
+
+    With create_only, a parameter is created from its environment value only when it doesn't
+    exist yet, and an existing one is never changed or removed (the premium email list, which is
+    edited in Parameter Store directly)."""
     path = path.rstrip("/")
     if not path.startswith("/"):
         log("::error::--path must start with /")
         return 1
     ssm = boto3.client("ssm")
+    if create_only:
+        for name in names:
+            value = os.environ.get(name, "").strip()
+            param = f"{path}/{name}"
+            if not value:
+                log(f"{param}: left as it is (no GitHub secret to create it from)")
+                continue
+            try:
+                ssm.put_parameter(Name=param, Value=value, Type="SecureString", Overwrite=False, Tier="Standard")
+                log(f"{param}: created")
+            except ClientError as e:
+                if e.response.get("Error", {}).get("Code") != "ParameterAlreadyExists":
+                    raise
+                log(f"{param}: already exists, left as it is")
+        return 0
     for name in names:
         value = os.environ.get(name, "").strip()
         param = f"{path}/{name}"
@@ -280,6 +299,7 @@ def main() -> int:
     ps = sub.add_parser("put-secrets")
     ps.add_argument("--path", required=True)
     ps.add_argument("names", nargs="+", help="environment variable names; values are never on the command line")
+    ps.add_argument("--create-only", action="store_true", help="create missing parameters; never change existing ones")
     args = parser.parse_args()
 
     if args.cmd == "config":
@@ -307,7 +327,7 @@ def main() -> int:
         print(json.dumps(outputs(args.name)))
         return 0
     if args.cmd == "put-secrets":
-        return put_secrets(args.path, args.names)
+        return put_secrets(args.path, args.names, create_only=args.create_only)
     return deploy_stack(args)
 
 

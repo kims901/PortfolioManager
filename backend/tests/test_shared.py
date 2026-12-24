@@ -385,3 +385,31 @@ def test_secrets_come_from_the_environment_locally(monkeypatch):
         assert secrets.get_secret("TAVILY_API_KEY") == ""
     finally:
         config.get_settings.cache_clear()
+
+
+def test_premium_list_is_read_from_parameter_store_and_changes_without_a_restart(aws, monkeypatch):
+    from backend.shared import config, plans
+
+    ssm = boto3.client("ssm", region_name="us-east-1")
+    name = "/pm-test/secrets/PREMIUM_USER_EMAILS"
+    ssm.put_parameter(Name=name, Value="boss@example.com", Type="SecureString")
+    monkeypatch.setenv("SECRETS_PATH", "/pm-test/secrets")
+    monkeypatch.setenv("PREMIUM_USER_EMAILS", "from-env@example.com")  # ignored in AWS
+    config.get_settings.cache_clear()
+    plans.reset_cache()
+    clock = [1000.0]
+    monkeypatch.setattr(plans.time, "monotonic", lambda: clock[0])
+    try:
+        hashed = {"email_hash": plans.email_hash("New@Example.com")}
+        assert plans.is_premium(account={"email_hash": plans.email_hash("boss@example.com")})
+        assert not plans.is_premium(account=hashed)
+        ssm.put_parameter(Name=name, Value="boss@example.com, new@example.com", Type="SecureString", Overwrite=True)
+        assert not plans.is_premium(account=hashed)  # still cached
+        clock[0] += plans.PREMIUM_CACHE_SECONDS + 1
+        assert plans.is_premium(account=hashed)  # picked up with no restart
+        ssm.delete_parameter(Name=name)
+        clock[0] += plans.PREMIUM_CACHE_SECONDS + 1
+        assert not plans.is_premium(account=hashed)  # no parameter: nobody is premium
+    finally:
+        config.get_settings.cache_clear()
+        plans.reset_cache()

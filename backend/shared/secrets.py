@@ -20,7 +20,6 @@ KNOWN_KEYS = (
     "MASSIVE_API_KEY",
     "PUSHOVER_TOKEN",
     "CLERK_SECRET_KEY",
-    "PREMIUM_USER_EMAILS",  # not a key, but kept out of git the same way
 )
 
 _lock = threading.Lock()

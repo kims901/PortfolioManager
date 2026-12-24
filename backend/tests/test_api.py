@@ -265,17 +265,17 @@ def test_model_choice_only_when_many_models_enabled(client):
 @pytest.fixture
 def many_models(monkeypatch):
     """USE_MANY_MODELS on, and one premium email on the list."""
-    from backend.shared import secrets
+    from backend.shared import plans
 
     monkeypatch.setenv("USE_MANY_MODELS", "true")
     monkeypatch.setenv("PREMIUM_USER_EMAILS", " Boss@Example.com , other@example.com")
     get_settings.cache_clear()
-    secrets.reset_cache()
+    plans.reset_cache()
     yield
     monkeypatch.delenv("USE_MANY_MODELS")
     monkeypatch.delenv("PREMIUM_USER_EMAILS")
     get_settings.cache_clear()
-    secrets.reset_cache()
+    plans.reset_cache()
 
 
 PREMIUM = {"email": "boss@example.com", "email_verified": True}
