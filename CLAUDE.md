@@ -66,8 +66,10 @@ cd frontend && npm run dev                      # site on :5173, proxies /api to
 - The verified Clerk user ID (`sub` of the token) is the key for accounts, trades,
   history, strategies, runs, logs, limits, memory and schedules. No trader names.
 - First sign-in creates the account with a conditional write (exactly one, even under
-  simultaneous requests). The user picks a starting style once; after that only the
-  trader changes the strategy, through `change_strategy` (with a required reason).
+  simultaneous requests). The user picks a starting style once; after that the
+  trader changes the strategy through `change_strategy` (with a required reason), and the user can
+  rewrite it on the Strategy page (`PUT /api/strategy`, refused while a run works). Each change is
+  a new version with its source: `user` (starting style), `trader` or `user_edit`.
 
 ## Agent design principle
 

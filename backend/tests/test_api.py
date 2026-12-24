@@ -544,3 +544,44 @@ def test_failed_run_shows_support_message_not_technical_error(client, repo):
     body = client.get("/api/runs/r-fail", headers=auth()).json()
     assert body["error"] == "Something went wrong with this run. Please call support at 555-0100."
     assert repo.get_run("user_alice", "r-fail")["error"] == technical  # kept for debugging
+
+
+def test_user_can_edit_the_strategy(client, repo):
+    onboard(client)
+    r = client.put(
+        "/api/strategy", json={"strategy": "Buy index funds and hold.", "note": "  less risk  "}, headers=auth()
+    )
+    assert r.status_code == 200 and r.json() == {"version": 2}
+    body = client.get("/api/strategy", headers=auth()).json()
+    assert body["current"] == "Buy index funds and hold." and body["version"] == 2
+    newest = body["history"][0]
+    assert newest["source"] == "user_edit" and newest["reason"] == "Edited by the user: less risk"
+    assert newest["run_id"] is None and newest["portfolio_value"] == 10000
+
+    # The same text again, an empty text, or an edit during a run is refused.
+    assert (
+        client.put("/api/strategy", json={"strategy": "Buy index funds and hold."}, headers=auth()).status_code == 409
+    )
+    assert client.put("/api/strategy", json={"strategy": "   "}, headers=auth()).status_code == 422
+    with mock.patch.object(app_module, "invoke_async"):
+        run_id = client.post("/api/runs", headers=auth()).json()["run_id"]
+    r = client.put("/api/strategy", json={"strategy": "Something else."}, headers=auth())
+    assert r.status_code == 409 and r.json()["detail"] == "Wait for the current run to finish"
+    repo.update_run("user_alice", run_id, status="succeeded")
+    assert client.put("/api/strategy", json={"strategy": "Something else."}, headers=auth()).json() == {"version": 3}
+
+
+def test_strategy_edit_touches_only_the_signed_in_user(client):
+    onboard(client)
+    onboard(client, "user_bob")
+    bob_before = client.get("/api/strategy", headers=auth("user_bob")).json()
+    assert client.put("/api/strategy", json={"strategy": "Alice's own plan."}, headers=auth()).status_code == 200
+    assert client.get("/api/strategy", headers=auth("user_bob")).json() == bob_before
+
+
+def test_strategy_edit_needs_a_starting_style_and_a_short_text(client):
+    client.post("/api/me", headers=auth())
+    assert client.put("/api/strategy", json={"strategy": "Hold."}, headers=auth()).status_code == 409
+    onboard(client, "user_carol")
+    too_long = "x" * 4001
+    assert client.put("/api/strategy", json={"strategy": too_long}, headers=auth("user_carol")).status_code == 422

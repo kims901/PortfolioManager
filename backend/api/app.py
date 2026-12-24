@@ -38,6 +38,7 @@ from backend.shared.clerk import ClerkClient
 from backend.shared.config import (
     DEFAULT_MODEL,
     INITIAL_BALANCE,
+    MAX_STRATEGY_CHARS,
     MODEL_LABELS,
     MODEL_PROVIDERS,
     PREMIUM_ONLY_MODELS,
@@ -306,6 +307,43 @@ def clear_activity(user: Principal = Depends(current_user), repo: Repository = D
     repo.clear_logs(user.user_id)
     log.info("activity log cleared")
     return {"cleared": True}
+
+
+class StrategyEditBody(BaseModel):
+    strategy: str = Field(min_length=1, max_length=MAX_STRATEGY_CHARS)
+    note: str = Field(default="", max_length=200)
+
+
+@app.put("/api/strategy")
+def edit_strategy(
+    body: StrategyEditBody,
+    user: Principal = Depends(current_user),
+    repo: Repository = Depends(get_repo),
+    prices: PriceService = Depends(get_prices),
+) -> dict[str, Any]:
+    """The user rewrites their strategy. It becomes a new version (source "user_edit") that the
+    trader follows from the next run. Refused while a run works, so a run never switches strategy
+    halfway or overwrites the user's edit with its own."""
+    from backend.shared.portfolio import portfolio_value
+
+    text = body.strategy.strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="The strategy can't be empty")
+    account = repo.get_account(user.user_id)
+    if not account.get("onboarded"):
+        raise HTTPException(status_code=409, detail="Pick a starting style first")
+    if text == (account.get("strategy") or "").strip():
+        raise HTTPException(status_code=409, detail="The strategy is the same as the current one")
+    if Locks(repo).holder(user.user_id, "run") or _active_run(repo, user.user_id):
+        raise HTTPException(status_code=409, detail="Wait for the current run to finish")
+    note = " ".join(body.note.split())
+    reason = f"Edited by the user: {note}" if note else "Edited by the user"
+    version = repo.change_strategy(
+        user.user_id, text, reason, None, portfolio_value(account, prices), source="user_edit"
+    )
+    repo.write_log(user.user_id, "account", f"You changed the strategy (v{version})")
+    log.info("strategy edited by the user", extra={"version": version})
+    return {"version": version}
 
 
 @app.get("/api/strategy")

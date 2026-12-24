@@ -12,6 +12,7 @@ import {
   type ScheduleConfig,
   type ScheduleResponse,
   type StrategyResponse,
+  type StyleOption,
   type Trade,
   type UserSettings,
 } from "./api";
@@ -44,19 +45,52 @@ export function useActivity() {
   return useQuery({
     queryKey: ["activity"],
     queryFn: () => api<Activity>("/api/activity?last_n=60"),
-    refetchInterval: (query) => (query.state.data?.active_run ? ACTIVITY_POLL_MS : false),
+    refetchInterval: (query) =>
+      query.state.data?.active_run ? ACTIVITY_POLL_MS : false,
     refetchIntervalInBackground: false,
   });
 }
 
 export function useStrategy() {
   const api = useApi();
-  return useQuery({ queryKey: ["strategy"], queryFn: () => api<StrategyResponse>("/api/strategy") });
+  return useQuery({
+    queryKey: ["strategy"],
+    queryFn: () => api<StrategyResponse>("/api/strategy"),
+  });
+}
+
+export function useStyles(enabled = true) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["styles"],
+    queryFn: () => api<StyleOption[]>("/api/styles"),
+    enabled,
+  });
+}
+
+// The user rewrites the strategy; the trader follows the new version from the next run.
+export function useEditStrategy() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { strategy: string; note: string }) =>
+      api<{ version: number }>("/api/strategy", {
+        method: "PUT",
+        body: JSON.stringify(body),
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["strategy"] });
+      void qc.invalidateQueries({ queryKey: ["activity"] });
+    },
+  });
 }
 
 export function useSchedule() {
   const api = useApi();
-  return useQuery({ queryKey: ["schedule"], queryFn: () => api<ScheduleResponse>("/api/schedule") });
+  return useQuery({
+    queryKey: ["schedule"],
+    queryFn: () => api<ScheduleResponse>("/api/schedule"),
+  });
 }
 
 export function useRuns() {
@@ -86,15 +120,25 @@ export function useRun(runId: string | null) {
     queryKey: ["run", runId],
     enabled: !!runId,
     queryFn: async () => {
-      const run = await api<Run>(`/api/runs/${encodeURIComponent(runId ?? "")}`);
+      const run = await api<Run>(
+        `/api/runs/${encodeURIComponent(runId ?? "")}`,
+      );
       if (isRunOver(run.status)) {
-        for (const key of ["activity", "runs", "portfolio", "trades", "strategy", "run-events"]) {
+        for (const key of [
+          "activity",
+          "runs",
+          "portfolio",
+          "trades",
+          "strategy",
+          "run-events",
+        ]) {
           void qc.invalidateQueries({ queryKey: [key] });
         }
       }
       return run;
     },
-    refetchInterval: (query) => (isRunOver(query.state.data?.status) ? false : RUN_POLL_MS),
+    refetchInterval: (query) =>
+      isRunOver(query.state.data?.status) ? false : RUN_POLL_MS,
     refetchIntervalInBackground: false,
   });
 }
@@ -106,7 +150,11 @@ export function useRunEvents(runId: string | null, live: boolean) {
     queryKey: ["run-events", runId],
     enabled: !!runId,
     queryFn: async () =>
-      (await api<{ events?: RunEvent[] }>(`/api/runs/${encodeURIComponent(runId ?? "")}/events`)).events ?? [],
+      (
+        await api<{ events?: RunEvent[] }>(
+          `/api/runs/${encodeURIComponent(runId ?? "")}/events`,
+        )
+      ).events ?? [],
     refetchInterval: live ? RUN_POLL_MS : false,
     refetchIntervalInBackground: false,
   });
@@ -114,14 +162,18 @@ export function useRunEvents(runId: string | null, live: boolean) {
 
 export function useSettings() {
   const api = useApi();
-  return useQuery({ queryKey: ["settings"], queryFn: () => api<UserSettings>("/api/settings") });
+  return useQuery({
+    queryKey: ["settings"],
+    queryFn: () => api<UserSettings>("/api/settings"),
+  });
 }
 
 export function useRunNow() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => api<{ run_id: string; status: string }>("/api/runs", { method: "POST" }),
+    mutationFn: () =>
+      api<{ run_id: string; status: string }>("/api/runs", { method: "POST" }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["activity"] });
       void qc.invalidateQueries({ queryKey: ["runs"] });
@@ -134,10 +186,14 @@ export function useCancelRun() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (runId: string) => api<Run>(`/api/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" }),
+    mutationFn: (runId: string) =>
+      api<Run>(`/api/runs/${encodeURIComponent(runId)}/cancel`, {
+        method: "POST",
+      }),
     onSuccess: (run) => {
       qc.setQueryData(["run", run.run_id], run);
-      for (const key of ["activity", "runs", "portfolio", "trades"]) void qc.invalidateQueries({ queryKey: [key] });
+      for (const key of ["activity", "runs", "portfolio", "trades"])
+        void qc.invalidateQueries({ queryKey: [key] });
     },
   });
 }
@@ -147,7 +203,8 @@ export function useClearActivity() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => api<{ cleared: boolean }>("/api/activity", { method: "DELETE" }),
+    mutationFn: () =>
+      api<{ cleared: boolean }>("/api/activity", { method: "DELETE" }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["activity"] });
       void qc.invalidateQueries({ queryKey: ["run-events"] });
@@ -160,10 +217,13 @@ export function useSaveSchedule() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (cfg: ScheduleConfig) =>
-      api<{ config: ScheduleConfig; next_run: string | null }>("/api/schedule", {
-        method: "PUT",
-        body: JSON.stringify(cfg),
-      }),
+      api<{ config: ScheduleConfig; next_run: string | null }>(
+        "/api/schedule",
+        {
+          method: "PUT",
+          body: JSON.stringify(cfg),
+        },
+      ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["schedule"] }),
   });
 }

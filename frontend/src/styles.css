@@ -281,6 +281,9 @@ img { max-width: 100%; display: block; }
 .link-button:hover { text-decoration: underline; }
 .link-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .clear-activity { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.strategy-editor { margin-top: 4px; }
+.strategy-editor textarea { font: inherit; line-height: 1.55; resize: vertical; min-height: 180px; }
+.field-hint { font-size: 12.5px; }
 .clear-confirm { gap: 8px; font-size: 13px; justify-content: flex-end; }
 .clear-error { font-size: 12.5px; }
 
