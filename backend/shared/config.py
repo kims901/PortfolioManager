@@ -27,8 +27,8 @@ MODEL_LABELS = {
 
 INITIAL_BALANCE = "10000"
 SPREAD = "0.002"
-MAX_TURNS = 30
-MAX_FOLLOWUP_RESEARCH = 2
+MAX_TURNS = 20  # lower = fewer tokens per run; a run that needs more turns fails with max_turns
+MAX_FOLLOWUP_RESEARCH = 1
 MAX_TRADES_PER_RUN = 10
 MAX_STRATEGY_CHARS = 4000
 MAX_RATIONALE_CHARS = 1000
@@ -94,7 +94,8 @@ class Settings:
     logs_table: str = "pm-logs"
     limits_table: str = "pm-limits"
     memory_bucket: str = "pm-memory"
-    secret_arns: list[str] = field(default_factory=list)
+    secrets_path: str = ""  # Parameter Store path of the API keys, e.g. /portfolio-manager/secrets
+    secret_names: list[str] = field(default_factory=list)  # the keys this Lambda may read
     clerk_issuer: str = ""
     clerk_audience: str = "portfolio-manager-api"
     clerk_authorized_parties: list[str] = field(default_factory=list)
@@ -143,7 +144,8 @@ def get_settings() -> Settings:
         logs_table=os.getenv("LOGS_TABLE", "pm-logs"),
         limits_table=os.getenv("LIMITS_TABLE", "pm-limits"),
         memory_bucket=os.getenv("MEMORY_BUCKET", "pm-memory"),
-        secret_arns=[a for a in os.getenv("SECRET_ARNS", "").split(",") if a],
+        secrets_path=os.getenv("SECRETS_PATH", "").rstrip("/"),
+        secret_names=[n.strip() for n in os.getenv("SECRET_NAMES", "").split(",") if n.strip()],
         clerk_issuer=os.getenv("CLERK_ISSUER", "").rstrip("/"),
         clerk_audience=os.getenv("CLERK_AUDIENCE", "portfolio-manager-api"),
         clerk_authorized_parties=[

@@ -4,7 +4,7 @@ Written Dec 23, 2026, for `main` at commit 246a312. The AWS infrastructure and d
 
 ## How to read this guide
 
-The backend is about 5,900 lines of Python 3.13 in `backend/`, split into five Lambda functions that share one library. The API Lambda (FastAPI) answers every `/api` call from the frontend and never calls a model. A run is three more Lambdas built from one Docker image: the planner decides whether to run and what to research, the researcher reads the web and its memory, and the trader buys or sells through tools. A fifth Lambda cleans up deleted users once a day. Data lives in seven DynamoDB tables and one S3 bucket, keys live in Secrets Manager, and each user’s schedule is an EventBridge Scheduler entry.
+The backend is about 5,900 lines of Python 3.13 in `backend/`, split into five Lambda functions that share one library. The API Lambda (FastAPI) answers every `/api` call from the frontend and never calls a model. A run is three more Lambdas built from one Docker image: the planner decides whether to run and what to research, the researcher reads the web and its memory, and the trader buys or sells through tools. A fifth Lambda cleans up deleted users once a day. Data lives in seven DynamoDB tables and one S3 bucket, keys live in Parameter Store, and each user’s schedule is an EventBridge Scheduler entry.
 
 This guide covers `main` at commit 246a312, file by file in reading order. The [Frontend code guide](FRONTEND_CODE_GUIDE.md) covers `frontend/`, and the AWS templates, scripts and workflows get their own guide later.
 
@@ -65,7 +65,7 @@ The API only starts a run; the planner owns it from there and always records a f
 
 **`config/settings.json`**: the non-secret settings for AWS. The deploy workflow passes each value to CloudFormation as a parameter, and the templates hand them to the Lambdas as environment variables. Besides the four app settings it sets the region (`us-east-1`), `STACK_PREFIX` (keep it `portfolio-manager`, because the deploy role’s permissions are scoped to that name), the Clerk JWT template and audience, WAF on or off and its rate limit, agent concurrency, log retention, an alarm email, a monthly budget, and an optional custom domain. The AWS guide will cover these in detail.
 
-**`backend/shared/config.py`**: reads those environment variables once (`get_settings()` is cached) into a frozen `Settings` object: the app settings, every DynamoDB table name, the memory S3 bucket, the secret ARNs, Clerk issuer, audience and allowed origins, the EventBridge schedule group, role and dead-letter queue, and the names of the three agent Lambdas. Locally, `load_dotenv_if_local()` reads `.env` first, and it never runs inside Lambda. The file also holds the app’s fixed limits as constants, which is the first place to look when you want to change behavior:
+**`backend/shared/config.py`**: reads those environment variables once (`get_settings()` is cached) into a frozen `Settings` object: the app settings, every DynamoDB table name, the memory S3 bucket, the Parameter Store path and key names, Clerk issuer, audience and allowed origins, the EventBridge schedule group, role and dead-letter queue, and the names of the three agent Lambdas. Locally, `load_dotenv_if_local()` reads `.env` first, and it never runs inside Lambda. The file also holds the app’s fixed limits as constants, which is the first place to look when you want to change behavior:
 
 | Constant | Value | What it controls |
 | --- | --- | --- |
@@ -73,8 +73,8 @@ The API only starts a run; the planner owns it from there and always records a f
 | `SELECTABLE_MODELS` | 5 models | What users can pick when `USE_MANY_MODELS` is on |
 | `INITIAL_BALANCE` | 10000 | Starting simulated cash |
 | `SPREAD` | 0.002 | 0.2% price spread applied to every simulated trade |
-| `MAX_TURNS` | 30 | Agent turns per run |
-| `MAX_FOLLOWUP_RESEARCH` | 2 | Extra research calls the trader can make |
+| `MAX_TURNS` | 20 | Agent turns per run (fewer turns, fewer tokens; a run that needs more fails with `max_turns`) |
+| `MAX_FOLLOWUP_RESEARCH` | 1 | Extra research calls the trader can make |
 | `MAX_TRADES_PER_RUN` | 10 | Trades per run |
 | `MIN_SCHEDULE_MINUTES` | 15 | Shortest schedule interval |
 | Timeouts | 45 s to 560 s | Planner focus call, researcher and trader agents and Lambdas, each model call and MCP session, sized to fit Lambda’s 15-minute limit |
@@ -155,7 +155,7 @@ The most important method is `execute_trade`. It applies the 0.2% spread, checks
 
 ### Keys, auth and logging
 
-**`backend/shared/secrets.py`**: API keys. In AWS, Lambda environment variables hold only the Secrets Manager ARNs (`SECRET_ARNS`); the values are read once per container, kept in memory and never logged. Locally they come from `.env`. Only the names in `KNOWN_KEYS` are read, and a missing key comes back as an empty string, which is how features like push and live prices switch themselves off.
+**`backend/shared/secrets.py`**: API keys. In AWS, each key is a SecureString parameter at `/portfolio-manager/secrets/<NAME>`, and Lambda environment variables hold only that path (`SECRETS_PATH`) and the names this function may read (`SECRET_NAMES`). The values are fetched once per container with one `GetParameters` call per 10 names, kept in memory and never logged; a key that was never set has no parameter and stays empty. Locally they come from `.env`. Only the names in `KNOWN_KEYS` are read, and a missing key comes back as an empty string, which is how features like push and live prices switch themselves off.
 
 **`backend/shared/auth.py`**: `TokenVerifier` checks each Clerk token (RS256 signature against Clerk’s published keys, cached for an hour, plus issuer, audience, expiry and issued-at). It also checks the authorized party (`azp`) against `CLERK_AUTHORIZED_PARTIES`, which API Gateway can’t do, so a token minted for another site is rejected. The user ID is the token’s `sub`.
 
@@ -256,7 +256,7 @@ Run them with `uv run pytest -q` (`./scripts/check.sh` runs them along with lint
 
 ## 8. Backend points to check before the AWS deploy
 
-- **Keys go through GitHub secrets**: the deploy workflow passes `OPENAI_API_KEY`, `TAVILY_API_KEY` and `CLERK_SECRET_KEY` (required), plus `MASSIVE_API_KEY` and the optional keys, into CloudFormation as hidden parameters, which store them in five separate Secrets Manager secrets (Clerk, models, market, research, push). Each Lambda can read only the secrets it needs: the API gets Clerk, market and push; the researcher gets models and research; the trader gets models, market and push. A missing optional key just turns its feature off.
+- **Keys go through GitHub secrets**: the deploy workflow passes `OPENAI_API_KEY`, `TAVILY_API_KEY` and `CLERK_SECRET_KEY` (required), plus `MASSIVE_API_KEY` and the optional keys, to `scripts/deploy.py put-secrets`, which writes each one to Parameter Store as a SecureString parameter (free, unlike Secrets Manager). Each Lambda can read only the keys it needs: the API gets Clerk, Massive and Pushover; the researcher gets the model keys and Tavily; the trader gets the model keys, Massive and Pushover. A missing optional key just turns its feature off.
 - **Use the production Clerk instance’s keys**: the secret key and publishable key must come from the same Clerk instance. The deploy derives the token issuer from the publishable key and sets `CLERK_AUTHORIZED_PARTIES` to your site’s address. If a request comes from any other origin, the API answers 401 even with a valid token, because of the `azp` check in `auth.py`.
 - **Without a Massive key, schedules run around the clock**: the simulator treats the market as always open, so a user’s schedule runs at every interval up to the daily cap (24 by default), and every run spends model and Tavily tokens. With a Massive key, runs outside NYSE hours are skipped before any model call. Set `DAILY_RUN_CAP` and `MONTHLY_BUDGET_USD` in `config/settings.json` with that in mind.
 - **Timeouts must stay in step**: the API Lambda has 29 seconds, the planner 900, the researcher 240 and the trader 560 in `infra/backend.yaml`. The constants in `shared/config.py` are sized to fit inside those, so change both together.

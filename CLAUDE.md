@@ -47,7 +47,7 @@ cd frontend && npm run dev                      # site on :5173, proxies /api to
 - DynamoDB writes that change balances use transactions with a version check and an
   idempotency key (`Repository.execute_trade`). Reads never write.
 - MCP tools return structured Pydantic results, never text pretending to be a number.
-- The model's run settings: `MAX_TURNS = 30`, no automatic retries, timeouts in
+- The model's run settings: `MAX_TURNS = 20`, no automatic retries, timeouts in
   `backend/shared/config.py` sized so a full run fits Lambda's 15 minutes.
 - Frontend: TanStack Query for data, polling rules in `src/hooks.ts`; reuse the CSS
   variables in `styles.css` for both themes.
@@ -82,9 +82,9 @@ pass each other short, validated Pydantic objects, not conversations.
 - Every query is limited to the authenticated user's partition.
 - Fetch blocks private, loopback, link-local and metadata addresses, including after
   redirects, and caps response size.
-- Secrets live in Secrets Manager (from GitHub secrets via NoEcho parameters). Never put
-  secret values in templates, Lambda environment variables, logs, outputs, command-line
-  arguments or git. Logs carry run IDs, durations, token use and errors only.
+- Secrets live in Parameter Store as SecureString parameters (written from GitHub secrets by
+  `scripts/deploy.py put-secrets`). Never put secret values in templates, Lambda environment
+  variables, logs, outputs, command-line arguments or git. Logs carry run IDs, durations, token use and errors only.
 - Paper trading only. Never add broker integrations.
 
 ## All AWS changes go through CloudFormation

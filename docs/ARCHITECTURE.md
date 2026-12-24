@@ -22,7 +22,7 @@ flowchart LR
   DLQ[(SQS dead-letter queue)]
   DDB[(DynamoDB<br/>accounts, trades, history,<br/>strategies, runs, logs, limits)]
   MEM[(S3 memory bucket<br/>memory/user_id/memory.db)]
-  SM[(Secrets Manager)]
+  SM[(Parameter Store<br/>API keys, SecureString)]
   CLERK[Clerk]
   EXT[OpenAI and other models<br/>Tavily, Massive, Pushover]
 
@@ -101,8 +101,8 @@ never lost or doubled.
 - Clerk session tokens from a JWT template with `aud = portfolio-manager-api`. API Gateway checks
   issuer, audience and expiry; the API Lambda checks them again plus the authorized party
   (`azp`) and takes the user ID only from `sub`.
-- Least-privilege IAM role per Lambda. Secrets are read from Secrets Manager at cold start; only
-  ARNs are in environment variables.
+- Least-privilege IAM role per Lambda. API keys are read from Parameter Store (SecureString) at
+  cold start; only the parameter path and names are in environment variables.
 - Untrusted content (web pages, search results, memory, briefs, strategy text) is labelled as data
   in every prompt and can never change rules, tools or limits; the user ID is never chosen by an
   LLM.
@@ -117,6 +117,6 @@ never lost or doubled.
 | Stack | Template | Contents |
 |---|---|---|
 | `portfolio-manager-foundation` | `infra/foundation.yaml` | ECR repositories, artifact bucket, CloudFormation execution role, GitHub OIDC provider and deploy role |
-| `portfolio-manager-data` | `infra/data.yaml` | tables (retained, PITR, deletion protection), memory bucket (retained, versioned, encrypted), secrets |
+| `portfolio-manager-data` | `infra/data.yaml` | tables (retained, PITR, deletion protection), memory bucket (retained, versioned, encrypted) |
 | `portfolio-manager-backend` | `infra/backend.yaml` | five Lambdas, roles, HTTP API and JWT authorizer, schedule group, DLQ, alarms, optional budget |
-| `portfolio-manager-frontend` | `infra/frontend.yaml` | site bucket, Origin Access Control, CloudFront and its routing function, optional WAF and custom domain |
+| `portfolio-manager-frontend` | `infra/frontend.yaml` | site bucket, Origin Access Control, CloudFront and its routing function, optional WAF, CloudFront's free flat-rate plan and custom domain |

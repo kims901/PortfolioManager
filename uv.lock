@@ -962,6 +962,9 @@ server = [
     { name = "pyparsing" },
     { name = "pyyaml" },
 ]
+ssm = [
+    { name = "pyyaml" },
+]
 
 [[package]]
 name = "mpmath"
@@ -1291,7 +1294,7 @@ dependencies = [
 dev = [
     { name = "actionlint-py" },
     { name = "cfn-lint" },
-    { name = "moto", extra = ["awslambda", "dynamodb", "s3", "server"] },
+    { name = "moto", extra = ["awslambda", "dynamodb", "s3", "server", "ssm"] },
     { name = "mypy" },
     { name = "pip-audit" },
     { name = "pytest" },
@@ -1321,7 +1324,7 @@ requires-dist = [
 dev = [
     { name = "actionlint-py", specifier = "==1.7.12.25" },
     { name = "cfn-lint", specifier = "==1.64.0" },
-    { name = "moto", extras = ["server", "dynamodb", "s3", "scheduler", "awslambda", "secretsmanager"], specifier = "==5.2.7" },
+    { name = "moto", extras = ["server", "dynamodb", "s3", "scheduler", "awslambda", "ssm"], specifier = "==5.2.7" },
     { name = "mypy", specifier = "==2.5.0" },
     { name = "pip-audit", specifier = "==2.10.1" },
     { name = "pytest", specifier = "==9.2.0" },

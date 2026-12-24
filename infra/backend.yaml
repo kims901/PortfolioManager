@@ -8,6 +8,11 @@ Parameters:
   DataStackName:
     Type: String
     Default: portfolio-manager-data
+  SecretsPath:
+    Type: String
+    Default: /portfolio-manager/secrets
+    AllowedPattern: "^/[A-Za-z0-9_.\\-/]*[A-Za-z0-9_.\\-]$"
+    Description: Parameter Store path of the API keys (SecureString parameters written by the deploy workflow).
   ApiImageUri:
     Type: String
     Description: api image as repository@sha256 digest (never a "latest" tag).
@@ -147,11 +152,19 @@ Resources:
                 Resource:
                   - !GetAtt PlannerFunction.Arn
               - Effect: Allow
-                Action: secretsmanager:GetSecretValue
+                Action: ssm:GetParameters
                 Resource:
-                  - Fn::ImportValue: !Sub "${DataStackName}-ClerkSecretArn"
-                  - Fn::ImportValue: !Sub "${DataStackName}-MarketSecretArn"
-                  - Fn::ImportValue: !Sub "${DataStackName}-PushSecretArn"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/CLERK_SECRET_KEY"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/MASSIVE_API_KEY"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/PUSHOVER_TOKEN"
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com"
+                  StringLike:
+                    kms:EncryptionContext:PARAMETER_ARN: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/*"
 
   PlannerRole:
     Type: AWS::IAM::Role
@@ -197,10 +210,22 @@ Resources:
                   - !GetAtt ResearcherFunction.Arn
                   - !GetAtt TraderFunction.Arn
               - Effect: Allow
-                Action: secretsmanager:GetSecretValue
+                Action: ssm:GetParameters
                 Resource:
-                  - Fn::ImportValue: !Sub "${DataStackName}-ModelSecretArn"
-                  - Fn::ImportValue: !Sub "${DataStackName}-MarketSecretArn"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/OPENAI_API_KEY"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/DEEPSEEK_API_KEY"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/GOOGLE_API_KEY"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/GROK_API_KEY"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/OPENROUTER_API_KEY"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/MASSIVE_API_KEY"
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com"
+                  StringLike:
+                    kms:EncryptionContext:PARAMETER_ARN: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/*"
 
   ResearcherRole:
     Type: AWS::IAM::Role
@@ -241,10 +266,22 @@ Resources:
                     - Arn:
                         Fn::ImportValue: !Sub "${DataStackName}-MemoryBucketArn"
               - Effect: Allow
-                Action: secretsmanager:GetSecretValue
+                Action: ssm:GetParameters
                 Resource:
-                  - Fn::ImportValue: !Sub "${DataStackName}-ModelSecretArn"
-                  - Fn::ImportValue: !Sub "${DataStackName}-ResearchSecretArn"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/OPENAI_API_KEY"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/DEEPSEEK_API_KEY"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/GOOGLE_API_KEY"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/GROK_API_KEY"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/OPENROUTER_API_KEY"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/TAVILY_API_KEY"
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com"
+                  StringLike:
+                    kms:EncryptionContext:PARAMETER_ARN: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/*"
 
   TraderRole:
     Type: AWS::IAM::Role
@@ -288,11 +325,23 @@ Resources:
                 Resource:
                   - !GetAtt ResearcherFunction.Arn
               - Effect: Allow
-                Action: secretsmanager:GetSecretValue
+                Action: ssm:GetParameters
                 Resource:
-                  - Fn::ImportValue: !Sub "${DataStackName}-ModelSecretArn"
-                  - Fn::ImportValue: !Sub "${DataStackName}-MarketSecretArn"
-                  - Fn::ImportValue: !Sub "${DataStackName}-PushSecretArn"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/OPENAI_API_KEY"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/DEEPSEEK_API_KEY"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/GOOGLE_API_KEY"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/GROK_API_KEY"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/OPENROUTER_API_KEY"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/MASSIVE_API_KEY"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/PUSHOVER_TOKEN"
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com"
+                  StringLike:
+                    kms:EncryptionContext:PARAMETER_ARN: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/*"
 
   CleanupRole:
     Type: AWS::IAM::Role
@@ -354,9 +403,17 @@ Resources:
                   - scheduler:GetSchedule
                 Resource: !Sub "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${UserScheduleGroup}/*"
               - Effect: Allow
-                Action: secretsmanager:GetSecretValue
+                Action: ssm:GetParameters
                 Resource:
-                  - Fn::ImportValue: !Sub "${DataStackName}-ClerkSecretArn"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/CLERK_SECRET_KEY"
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com"
+                  StringLike:
+                    kms:EncryptionContext:PARAMETER_ARN: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretsPath}/*"
 
   ApiLogGroup:
     Type: AWS::Logs::LogGroup
@@ -401,7 +458,8 @@ Resources:
           RESEARCHER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-researcher"
           TRADER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-trader"
           PLANNER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-planner"
-          SECRET_ARNS: {"Fn::Join": [",", [{"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-ClerkSecretArn"}}, {"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-MarketSecretArn"}}, {"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-PushSecretArn"}}]]}
+          SECRETS_PATH: !Ref SecretsPath
+          SECRET_NAMES: CLERK_SECRET_KEY,MASSIVE_API_KEY,PUSHOVER_TOKEN
           CLERK_ISSUER: !Ref ClerkIssuer
           CLERK_AUDIENCE: !Ref ClerkAudience
           CLERK_AUTHORIZED_PARTIES: !Ref ClerkAuthorizedParties
@@ -452,7 +510,8 @@ Resources:
           RESEARCHER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-researcher"
           TRADER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-trader"
           PLANNER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-planner"
-          SECRET_ARNS: {"Fn::Join": [",", [{"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-ModelSecretArn"}}, {"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-MarketSecretArn"}}]]}
+          SECRETS_PATH: !Ref SecretsPath
+          SECRET_NAMES: OPENAI_API_KEY,DEEPSEEK_API_KEY,GOOGLE_API_KEY,GROK_API_KEY,OPENROUTER_API_KEY,MASSIVE_API_KEY
 
 
   ResearcherLogGroup:
@@ -499,7 +558,8 @@ Resources:
           RESEARCHER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-researcher"
           TRADER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-trader"
           PLANNER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-planner"
-          SECRET_ARNS: {"Fn::Join": [",", [{"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-ModelSecretArn"}}, {"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-ResearchSecretArn"}}]]}
+          SECRETS_PATH: !Ref SecretsPath
+          SECRET_NAMES: OPENAI_API_KEY,DEEPSEEK_API_KEY,GOOGLE_API_KEY,GROK_API_KEY,OPENROUTER_API_KEY,TAVILY_API_KEY
 
 
   TraderLogGroup:
@@ -546,7 +606,8 @@ Resources:
           RESEARCHER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-researcher"
           TRADER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-trader"
           PLANNER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-planner"
-          SECRET_ARNS: {"Fn::Join": [",", [{"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-ModelSecretArn"}}, {"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-MarketSecretArn"}}, {"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-PushSecretArn"}}]]}
+          SECRETS_PATH: !Ref SecretsPath
+          SECRET_NAMES: OPENAI_API_KEY,DEEPSEEK_API_KEY,GOOGLE_API_KEY,GROK_API_KEY,OPENROUTER_API_KEY,MASSIVE_API_KEY,PUSHOVER_TOKEN
 
 
   CleanupLogGroup:
@@ -592,7 +653,8 @@ Resources:
           RESEARCHER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-researcher"
           TRADER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-trader"
           PLANNER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-planner"
-          SECRET_ARNS: {"Fn::Join": [",", [{"Fn::ImportValue": {"Fn::Sub": "${DataStackName}-ClerkSecretArn"}}]]}
+          SECRETS_PATH: !Ref SecretsPath
+          SECRET_NAMES: CLERK_SECRET_KEY
 
 
   # ------------------------------------------------------------------ schedules

@@ -47,7 +47,7 @@ _PASS_THROUGH = (
 def _base_env() -> dict[str, str]:
     env = {k: os.environ[k] for k in _PASS_THROUGH if k in os.environ}
     env.setdefault("PYTHONPATH", str(REPO_ROOT))
-    env["SECRET_ARNS"] = ""  # servers never read Secrets Manager; they get only the keys passed below
+    env["SECRET_NAMES"] = ""  # servers never read Parameter Store; they get only the keys passed below
     return env
 
 

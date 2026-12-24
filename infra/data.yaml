@@ -1,46 +1,9 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  Portfolio Manager data: DynamoDB tables, the encrypted and versioned memory
-  bucket, and the API keys in Secrets Manager. Tables and the memory bucket are
-  retained if the stack is deleted.
-
-Parameters:
-  OpenAIApiKey:
-    Type: String
-    NoEcho: true
-    MinLength: 1
-  TavilyApiKey:
-    Type: String
-    NoEcho: true
-    MinLength: 1
-  ClerkSecretKey:
-    Type: String
-    NoEcho: true
-    MinLength: 1
-  MassiveApiKey:
-    Type: String
-    NoEcho: true
-    Default: ""
-  PushoverToken:
-    Type: String
-    NoEcho: true
-    Default: ""
-  DeepseekApiKey:
-    Type: String
-    NoEcho: true
-    Default: ""
-  GoogleApiKey:
-    Type: String
-    NoEcho: true
-    Default: ""
-  GrokApiKey:
-    Type: String
-    NoEcho: true
-    Default: ""
-  OpenRouterApiKey:
-    Type: String
-    NoEcho: true
-    Default: ""
+  Portfolio Manager data: DynamoDB tables and the encrypted and versioned memory
+  bucket. Tables and the memory bucket are retained if the stack is deleted. The
+  API keys are not here: the deploy workflow writes them to Parameter Store as
+  SecureString parameters (CloudFormation cannot create SecureString values).
 
 Resources:
   AccountsTable:
@@ -245,39 +208,6 @@ Resources:
               Bool:
                 aws:SecureTransport: "false"
 
-  # API keys. Values come from GitHub secrets through NoEcho parameters; changing a
-  # GitHub secret and redeploying updates the value here. Lambdas read them at
-  # cold start; only the secret ARNs are in their environment.
-  ClerkSecret:
-    Type: AWS::SecretsManager::Secret
-    Properties:
-      Description: Portfolio Manager Clerk Backend API key
-      SecretString: !Sub '{"CLERK_SECRET_KEY":"${ClerkSecretKey}"}'
-
-  ModelSecret:
-    Type: AWS::SecretsManager::Secret
-    Properties:
-      Description: Portfolio Manager LLM provider keys
-      SecretString: !Sub '{"OPENAI_API_KEY":"${OpenAIApiKey}","DEEPSEEK_API_KEY":"${DeepseekApiKey}","GOOGLE_API_KEY":"${GoogleApiKey}","GROK_API_KEY":"${GrokApiKey}","OPENROUTER_API_KEY":"${OpenRouterApiKey}"}'
-
-  MarketSecret:
-    Type: AWS::SecretsManager::Secret
-    Properties:
-      Description: Portfolio Manager market data key (optional)
-      SecretString: !Sub '{"MASSIVE_API_KEY":"${MassiveApiKey}"}'
-
-  ResearchSecret:
-    Type: AWS::SecretsManager::Secret
-    Properties:
-      Description: Portfolio Manager web search key
-      SecretString: !Sub '{"TAVILY_API_KEY":"${TavilyApiKey}"}'
-
-  PushSecret:
-    Type: AWS::SecretsManager::Secret
-    Properties:
-      Description: Portfolio Manager Pushover app token (optional)
-      SecretString: !Sub '{"PUSHOVER_TOKEN":"${PushoverToken}"}'
-
 Outputs:
   AccountsTableName:
     Value: !Ref AccountsTable
@@ -343,23 +273,3 @@ Outputs:
     Value: !GetAtt MemoryBucket.Arn
     Export:
       Name: !Sub "${AWS::StackName}-MemoryBucketArn"
-  ClerkSecretArn:
-    Value: !Ref ClerkSecret
-    Export:
-      Name: !Sub "${AWS::StackName}-ClerkSecretArn"
-  ModelSecretArn:
-    Value: !Ref ModelSecret
-    Export:
-      Name: !Sub "${AWS::StackName}-ModelSecretArn"
-  MarketSecretArn:
-    Value: !Ref MarketSecret
-    Export:
-      Name: !Sub "${AWS::StackName}-MarketSecretArn"
-  ResearchSecretArn:
-    Value: !Ref ResearchSecret
-    Export:
-      Name: !Sub "${AWS::StackName}-ResearchSecretArn"
-  PushSecretArn:
-    Value: !Ref PushSecret
-    Export:
-      Name: !Sub "${AWS::StackName}-PushSecretArn"

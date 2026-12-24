@@ -2,7 +2,8 @@ name: deploy-steps
 
 # Reusable deployment, called by deploy.yml (every push to main) and rollback.yml.
 # Outside CloudFormation this only pushes images, uploads templates and site files,
-# clears the CloudFront cache, configures Clerk and runs checks.
+# writes the API keys to Parameter Store, clears the CloudFront cache, configures
+# Clerk and runs checks.
 on:
   workflow_call:
     inputs:
@@ -171,11 +172,8 @@ jobs:
           CLERK_PUBLISHABLE_KEY: ${{ secrets.CLERK_PUBLISHABLE_KEY }}
         run: uv run python scripts/configure_clerk.py --template "$CLERK_JWT_TEMPLATE" --audience "$CLERK_AUDIENCE"
 
-      - name: Data stack
+      - name: API keys to Parameter Store
         env:
-          ROLE: ${{ steps.foundation.outputs.role }}
-          BUCKET: ${{ steps.foundation.outputs.bucket }}
-          ALLOW_DATA_REPLACEMENT: ${{ inputs.allow_data_replacement }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
           CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
@@ -185,18 +183,20 @@ jobs:
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
           GROK_API_KEY: ${{ secrets.GROK_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        # SecureString parameters under /<STACK_PREFIX>/secrets; an empty secret removes its parameter.
+        run: |
+          uv run python scripts/deploy.py put-secrets --path "/${STACK_PREFIX}/secrets" \
+            OPENAI_API_KEY TAVILY_API_KEY CLERK_SECRET_KEY MASSIVE_API_KEY PUSHOVER_TOKEN \
+            DEEPSEEK_API_KEY GOOGLE_API_KEY GROK_API_KEY OPENROUTER_API_KEY
+
+      - name: Data stack
+        env:
+          ROLE: ${{ steps.foundation.outputs.role }}
+          BUCKET: ${{ steps.foundation.outputs.bucket }}
+          ALLOW_DATA_REPLACEMENT: ${{ inputs.allow_data_replacement }}
         run: |
           uv run python scripts/deploy.py stack "${STACK_PREFIX}-data" infra/data.yaml \
-            --role-arn "$ROLE" --bucket "$BUCKET" \
-            --secret-param OpenAIApiKey=OPENAI_API_KEY \
-            --secret-param TavilyApiKey=TAVILY_API_KEY \
-            --secret-param ClerkSecretKey=CLERK_SECRET_KEY \
-            --secret-param MassiveApiKey=MASSIVE_API_KEY \
-            --secret-param PushoverToken=PUSHOVER_TOKEN \
-            --secret-param DeepseekApiKey=DEEPSEEK_API_KEY \
-            --secret-param GoogleApiKey=GOOGLE_API_KEY \
-            --secret-param GrokApiKey=GROK_API_KEY \
-            --secret-param OpenRouterApiKey=OPENROUTER_API_KEY
+            --role-arn "$ROLE" --bucket "$BUCKET"
 
       - name: Backend and frontend stacks
         id: stacks
@@ -217,6 +217,7 @@ jobs:
             uv run python scripts/deploy.py stack "${STACK_PREFIX}-backend" infra/backend.yaml \
               --role-arn "$ROLE" --bucket "$BUCKET" --outputs-file /tmp/backend.json \
               --param "DataStackName=${STACK_PREFIX}-data" \
+              --param "SecretsPath=/${STACK_PREFIX}/secrets" \
               --param "ApiImageUri=${API_IMAGE}" \
               --param "AgentsImageUri=${AGENTS_IMAGE}" \
               --param "ClerkIssuer=${ISSUER}" \
@@ -239,6 +240,7 @@ jobs:
             --param "ApiDomain=${api_domain}" \
             --param "EnableWaf=${ENABLE_WAF}" \
             --param "WafRateLimit=${WAF_RATE_LIMIT}" \
+            --param "UseCloudFrontFreePlan=${USE_CLOUDFRONT_FREE_PLAN}" \
             --param "DomainName=${DOMAIN_NAME}" \
             --param "CertificateArn=${CERTIFICATE_ARN}" \
             --param "HostedZoneId=${HOSTED_ZONE_ID}"

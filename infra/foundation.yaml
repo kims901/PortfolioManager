@@ -33,8 +33,8 @@ Resources:
       EmptyOnDelete: true
       LifecyclePolicy:
         LifecyclePolicyText: |
-          {"rules":[{"rulePriority":1,"description":"Keep the last 15 images",
-          "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":15},
+          {"rules":[{"rulePriority":1,"description":"Keep the last 5 images",
+          "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":5},
           "action":{"type":"expire"}}]}
 
   AgentsRepository:
@@ -48,8 +48,8 @@ Resources:
       EmptyOnDelete: true
       LifecyclePolicy:
         LifecyclePolicyText: |
-          {"rules":[{"rulePriority":1,"description":"Keep the last 15 images",
-          "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":15},
+          {"rules":[{"rulePriority":1,"description":"Keep the last 5 images",
+          "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":5},
           "action":{"type":"expire"}}]}
 
   ArtifactBucket:
@@ -139,7 +139,6 @@ Resources:
                   - scheduler:*
                   - sqs:*
                   - sns:*
-                  - secretsmanager:*
                   - logs:*
                   - cloudwatch:*
                   - ecr:*
@@ -150,6 +149,21 @@ Resources:
                   - route53:ChangeResourceRecordSets
                   - route53:GetChange
                   - route53:ListResourceRecordSets
+                Resource: "*"
+              # The CloudFront flat-rate (free) plan subscription in the frontend stack.
+              # CreateSubscription also checks ApprovePaidSubscription; the template only
+              # ever asks for the FREE tier.
+              - Sid: CloudFrontPlan
+                Effect: Allow
+                Action:
+                  - pricingplanmanager:CreateSubscription
+                  - pricingplanmanager:ApprovePaidSubscription
+                  - pricingplanmanager:GetSubscription
+                  - pricingplanmanager:ListSubscriptions
+                  - pricingplanmanager:UpdateSubscription
+                  - pricingplanmanager:CancelSubscription
+                  - pricingplanmanager:AssociateResourcesToSubscription
+                  - pricingplanmanager:DisassociateResourcesFromSubscription
                 Resource: "*"
               - Sid: AppRoles
                 Effect: Allow
@@ -277,6 +291,23 @@ Resources:
                   - cloudfront:CreateInvalidation
                   - cloudfront:GetInvalidation
                 Resource: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*"
+              # API keys: the deploy workflow writes GitHub secrets to Parameter Store as
+              # SecureString parameters under /portfolio-manager/secrets (aws/ssm key).
+              - Sid: ApiKeysWrite
+                Effect: Allow
+                Action:
+                  - ssm:PutParameter
+                  - ssm:DeleteParameter
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/portfolio-manager/secrets/*"
+              - Sid: ApiKeysEncrypt
+                Effect: Allow
+                Action: kms:Encrypt
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com"
+                  StringLike:
+                    kms:EncryptionContext:PARAMETER_ARN: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/portfolio-manager/secrets/*"
 
 Outputs:
   ApiRepositoryUri:

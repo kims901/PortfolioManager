@@ -8,6 +8,8 @@ import { RunNowButton } from "./Home";
 const MIN_MINUTES = 15;
 const CUSTOM = "custom";
 const ADVANCED = "advanced";
+// New schedules start at once a day: every run pays for OpenAI and Tavily calls.
+const DEFAULT_PRESET = "daily_open";
 
 function timezones(): string[] {
   const intl = Intl as unknown as { supportedValuesOf?: (key: string) => string[] };
@@ -29,7 +31,7 @@ export function validateSchedule(cfg: ScheduleConfig): string | null {
 }
 
 function presetFor(cfg: ScheduleConfig | null, presets: Preset[]): string {
-  if (!cfg) return "every_60";
+  if (!cfg) return presets.some((p) => p.id === DEFAULT_PRESET) ? DEFAULT_PRESET : (presets[0]?.id ?? CUSTOM);
   const match = presets.find((p) =>
     p.kind === "interval" ? cfg.kind === "interval" && cfg.minutes === p.minutes : cfg.kind === "cron" && cfg.cron === p.cron,
   );
@@ -93,6 +95,7 @@ export function ScheduleForm({
           <option value={CUSTOM}>Custom interval</option>
           <option value={ADVANCED}>Advanced (cron)</option>
         </select>
+        <span className="hint">Each run uses paid OpenAI and Tavily calls, so fewer runs cost less.</span>
       </div>
       {preset === CUSTOM && (
         <div className="field">

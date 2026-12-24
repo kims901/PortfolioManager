@@ -7,9 +7,9 @@ Written Dec 23, 2026, for `main` at commit 808b6d8.
 Everything in AWS comes from four CloudFormation templates in `infra/`, deployed by GitHub Actions to us-east-1 on every push to `main`. There is no setup script and no console step: you supply settings in `config/settings.json` and keys as GitHub secrets. The four stacks are deployed in order, and each is kept small enough to change on its own:
 
 - **foundation**: what deploying needs (image repositories, an artifact bucket, and two IAM roles).
-- **data**: everything with state (tables, the memory bucket, the keys), retained even if the stack is deleted.
+- **data**: everything with state (tables and the memory bucket), retained even if the stack is deleted. The API keys live in Parameter Store, written by the deploy.
 - **backend**: the five Lambdas, API Gateway, schedules, alarms and the budget.
-- **frontend**: the S3 site, CloudFront with the WAF, and an optional custom domain.
+- **frontend**: the S3 site, CloudFront with the WAF on the free flat-rate plan, and an optional custom domain.
 
 This guide covers `main` at commit 808b6d8, template by template, then the scripts and workflows. The [Frontend code guide](FRONTEND_CODE_GUIDE.md) and [Backend code guide](BACKEND_CODE_GUIDE.md) cover the code these stacks run, and [DEPLOYMENT.md](DEPLOYMENT.md) is the short reference version of this guide.
 
@@ -27,15 +27,16 @@ flowchart TD
   subgraph DA["data.yaml: state and keys, always kept"]
     T["7 DynamoDB tables"]
     M["S3 memory bucket"]
-    SE["5 Secrets Manager secrets"]
   end
+  PS["Parameter Store: API keys"]
   subgraph FO["foundation.yaml: what the deploy needs"]
     ECR["2 ECR repositories"]
     AB["Artifact bucket"]
     R["Deploy and CFN roles"]
   end
   CF -- "/api/*" --> GW
-  L -- "tables, memory, secrets" --> DA
+  L -- "tables, memory" --> DA
+  L -- "API keys" --> PS
   GH["GitHub Actions"] -- "pushes images, deploys every stack" --> FO
 ```
 
@@ -48,10 +49,10 @@ backend.yaml: the code that runs\
 API Gateway + JWT check\
 Five Lambdas\
 Scheduler, queue, alarms\
-data.yaml: state and keys, always kept\
+data.yaml: state, always kept\
 7 DynamoDB tables\
 S3 memory bucket\
-5 Secrets Manager secrets\
+Parameter Store: API keys\
 foundation.yaml: what the deploy needs\
 2 ECR repositories\
 Artifact bucket\
@@ -72,23 +73,23 @@ The browser only ever talks to CloudFront, which serves the site from S3 and sen
 
 The first stack, `portfolio-manager-foundation`. It holds nothing the app uses at run time, only what deploying needs. The first deploy creates it with your IAM user’s access keys, so that user needs admin rights once; every later stack is created by the role this stack makes.
 
-- **Two ECR repositories** (`ApiRepository`, `AgentsRepository`) for the two Docker images. Tags are immutable (each image is tagged with its commit SHA and can never be overwritten), images are scanned on push, and only the last 15 are kept.
+- **Two ECR repositories** (`ApiRepository`, `AgentsRepository`) for the two Docker images. Tags are immutable (each image is tagged with its commit SHA and can never be overwritten), images are scanned on push, and only the last 5 are kept (storage is billed per GB).
 - **Artifact bucket**: private, encrypted, versioned S3 bucket where the deploy uploads CloudFormation templates; files expire after 90 days, and a policy refuses any non-HTTPS request.
 - **GitHub OIDC provider**: lets GitHub Actions get short-lived AWS credentials without stored keys. If your account already has one, the workflow detects it and reuses it (`ExistingOidcProviderArn`).
-- **`CloudFormationExecutionRole`**: the role CloudFormation assumes to build the data, backend and frontend stacks. It has broad rights on the services the app uses (DynamoDB, S3, Lambda, API Gateway, CloudFront, WAF, Scheduler, SQS, SNS, Secrets Manager, CloudWatch, ECR, Budgets, ACM and a few Route 53 actions), but it can only create IAM roles under the `/portfolio-manager/` path.
-- **`GitHubDeployRole`**: the role GitHub Actions can assume through OIDC, and only from this repository’s `main` branch. Its own rights are narrow: run CloudFormation on stacks named `portfolio-manager-*`, pass the execution role, push to the two ECR repositories, write the artifact and site buckets, and clear the CloudFront cache. After the first deploy you switch the workflow to this role and delete the access keys (section 7).
+- **`CloudFormationExecutionRole`**: the role CloudFormation assumes to build the data, backend and frontend stacks. It has broad rights on the services the app uses (DynamoDB, S3, Lambda, API Gateway, CloudFront, WAF, Scheduler, SQS, SNS, CloudWatch, ECR, Budgets, ACM, the CloudFront flat-rate plan subscription and a few Route 53 actions), but it can only create IAM roles under the `/portfolio-manager/` path.
+- **`GitHubDeployRole`**: the role GitHub Actions can assume through OIDC, and only from this repository’s `main` branch. Its own rights are narrow: run CloudFormation on stacks named `portfolio-manager-*`, pass the execution role, push to the two ECR repositories, write the artifact and site buckets, clear the CloudFront cache, and write the API keys under `/portfolio-manager/secrets/` in Parameter Store. After the first deploy you switch the workflow to this role and delete the access keys (section 7).
 
 Outputs: the two repository URIs, the artifact bucket name, and the two role ARNs. The `portfolio-manager-*` names in these policies are why `STACK_PREFIX` must stay `portfolio-manager`.
 
-## 2. `infra/data.yaml`: tables, memory and keys
+## 2. `infra/data.yaml`: tables and memory
 
 The second stack, `portfolio-manager-data`: everything that holds state. It’s kept separate so the backend and frontend can be changed, rolled back or even deleted without touching data.
 
 - **Seven DynamoDB tables** (accounts, trades, history, strategies, runs, logs, limits), all on-demand billing, encrypted, with point-in-time recovery and deletion protection. Logs and limits have TTL turned on, which is how old log rows and expired locks and counters disappear by themselves. The key schemas are the ones `backend/shared/local_infra.py` copies for tests.
 - **Memory bucket**: the researcher’s per-user SQLite files. Private, encrypted, versioned (older versions expire after 30 days, keeping the 10 newest), and HTTPS only.
-- **Five Secrets Manager secrets**, each a small JSON object: Clerk (`CLERK_SECRET_KEY`), models (OpenAI plus the optional DeepSeek, Google, Grok and OpenRouter keys), market (Massive), research (Tavily) and push (Pushover). Their values come from GitHub secrets through `NoEcho` parameters, so they never show in the console’s parameter list or in logs. OpenAI, Tavily and Clerk are required (`MinLength: 1`); the rest may be empty. Changing a GitHub secret and redeploying updates the stored value; a running Lambda picks it up at its next cold start.
+- **No API keys.** They used to be five Secrets Manager secrets ($0.40 each a month). Now the deploy writes each GitHub secret to Parameter Store as a SecureString parameter, `/portfolio-manager/secrets/<NAME>`, which is free for standard parameters. CloudFormation can't create SecureString parameters, which is why this one step happens outside it (`deploy.py put-secrets`). The values never appear in logs, outputs or command lines. Changing a GitHub secret and redeploying updates the parameter, and an empty optional secret removes it; a running Lambda picks the change up at its next cold start.
 
-Every table and the bucket have `DeletionPolicy: Retain` and `UpdateReplacePolicy: Retain`, so deleting the stack, or a change that would replace a resource, never deletes data. Names are generated by CloudFormation, which means a retained table never blocks a fresh deploy. The outputs export each table’s name and ARN, the bucket and the five secret ARNs, and the backend stack imports them (`Fn::ImportValue`).
+Every table and the bucket have `DeletionPolicy: Retain` and `UpdateReplacePolicy: Retain`, so deleting the stack, or a change that would replace a resource, never deletes data. Names are generated by CloudFormation, which means a retained table never blocks a fresh deploy. The outputs export each table’s name and ARN and the bucket, and the backend stack imports them (`Fn::ImportValue`).
 
 ## 3. `infra/backend.yaml`: the code that runs
 
@@ -104,7 +105,7 @@ The third stack, `portfolio-manager-backend`, about 960 lines. It takes the two 
 | trader | agents image, `backend.agents.trader.handler` | 2 GB | 560 s | Models, market, push |
 | cleanup | api image, backend.cleanup.handler.handler | 512 MB | 300 s | Clerk |
 
-Each function has its own IAM role (under `/portfolio-manager/`) with only what it needs: for example, the API role can read and write the tables, delete memory files, manage schedules in the app’s group, pass the scheduler role and invoke the planner, while the researcher role can’t touch schedules at all. Each has its own log group with `LOG_RETENTION_DAYS` retention. The environment variables are the ones `backend/shared/config.py` reads: table and bucket names, `SECRET_ARNS`, Clerk settings, schedule group, role and dead-letter queue, and the other functions’ names. The three agent functions can share a reserved concurrency (`AGENT_RESERVED_CONCURRENCY`, off by default because new accounts often have too little to reserve), and the architecture defaults to x86\_64 (`LambdaArchitecture`).
+Each function has its own IAM role (under `/portfolio-manager/`) with only what it needs: for example, the API role can read and write the tables, delete memory files, manage schedules in the app’s group, pass the scheduler role and invoke the planner, while the researcher role can’t touch schedules at all. Each has its own log group with `LOG_RETENTION_DAYS` retention. The environment variables are the ones `backend/shared/config.py` reads: table and bucket names, `SECRETS_PATH` and `SECRET_NAMES` (the Parameter Store keys that function may read; its role allows exactly those), Clerk settings, schedule group, role and dead-letter queue, and the other functions’ names. The three agent functions can share a reserved concurrency (`AGENT_RESERVED_CONCURRENCY`, off by default because new accounts often have too little to reserve), and the architecture defaults to x86\_64 (`LambdaArchitecture`).
 
 ### API Gateway
 
@@ -130,7 +131,8 @@ The fourth stack, `portfolio-manager-frontend`. CloudFront is the only public ad
 - **Site bucket**: private and encrypted, with a policy that lets only this CloudFront distribution read it (Origin Access Control) and refuses non-HTTPS requests. The deploy workflow uploads `frontend/dist` here.
 - **`SpaRouterFunction`**: a CloudFront Function on viewer requests to the site. A path with no file extension (like `/home`) or `/` is rewritten to `/index.html`, so refreshing a React route works. It skips `/api/*`, so an API error reaches the browser as the API’s JSON, never as the site’s HTML.
 - **Distribution** with two behaviors. The default serves the bucket with CloudFront’s optimized caching, HTTPS redirect and AWS’s managed security headers. `/api/*` goes to the API Gateway domain (from the backend stack) over HTTPS only, with caching off and every viewer header except Host forwarded, which is how the `Authorization` header gets through. It uses the cheapest price class (North America and Europe edge locations) by default.
-- **WAF** (when `ENABLE_WAF` is true, the default): blocks any IP that sends more than `WAF_RATE_LIMIT` requests (1,000) in 5 minutes, and applies AWS’s managed IP reputation list. A web ACL has a monthly charge, so you can turn it off for a quiet personal deploy.
+- **WAF** (when `ENABLE_WAF` is true, the default): blocks any IP that sends more than `WAF_RATE_LIMIT` requests (1,000) in 5 minutes. When the free plan is off, it also applies AWS’s managed IP reputation list.
+- **`FreePlan`** (when `USE_CLOUDFRONT_FREE_PLAN` and `ENABLE_WAF` are both true, the default): subscribes the distribution and its web ACL to CloudFront’s free flat-rate plan (`AWS::PricingPlanManager::Subscription`, tier `FREE`). The plan covers 1 million requests and 100 GB a month with WAF included and no overage charges, so the web ACL’s monthly charge goes away. It allows no WAF rule groups, which is why the IP reputation rule is dropped. An account allows 3 free plans, and AWS says accounts on the AWS Free Tier plan can’t subscribe; if the frontend stack fails on `FreePlan`, set `USE_CLOUDFRONT_FREE_PLAN` to `false`.
 - **Custom domain** (optional): set `DOMAIN_NAME` with either a us-east-1 ACM certificate ARN (`CERTIFICATE_ARN`) or a Route 53 hosted zone (`HOSTED_ZONE_ID`). With a zone and no certificate, the stack creates and validates the certificate itself and adds the DNS alias record. Without a domain, the site is at the `*.cloudfront.net` address.
 
 Outputs: `SiteUrl` (the custom domain if set, otherwise CloudFront), `CloudFrontUrl`, the distribution ID and the bucket name. The deploy feeds the two URLs back into the backend stack as `CLERK_AUTHORIZED_PARTIES`.
@@ -141,10 +143,11 @@ Outputs: `SiteUrl` (the custom domain if set, otherwise CloudFront), `CloudFront
 
 - `config` prints `config/settings.json` as `KEY=VALUE` lines for the workflow’s environment, and `architecture` reads the Lambda architecture from `backend.yaml`.
 - `oidc-provider` finds an existing GitHub OIDC provider in the account, so the foundation stack reuses it instead of failing on a duplicate.
-- `stack NAME TEMPLATE` creates or updates one stack, always through a change set. “No changes” counts as success. Templates over 51 KB go through the artifact bucket. Before it executes an update, it checks the change set for any replacement or removal of a DynamoDB table, the memory bucket or a secret, and stops with the resource’s name unless the run was started by hand with the words `I understand data will be replaced` (the site and artifact buckets may be replaced freely). A stack whose very first creation failed is deleted and created again; a stack that ever worked is never deleted. New stacks get termination protection, and failures print each failed resource with its reason.
+- `stack NAME TEMPLATE` creates or updates one stack, always through a change set. “No changes” counts as success. Templates over 51 KB go through the artifact bucket. Before it executes an update, it checks the change set for any replacement or removal of a DynamoDB table or the memory bucket, and stops with the resource’s name unless the run was started by hand with the words `I understand data will be replaced` (the site and artifact buckets may be replaced freely). A stack whose very first creation failed is deleted and created again; a stack that ever worked is never deleted. New stacks get termination protection, and failures print each failed resource with its reason.
 - `outputs NAME` prints a stack’s outputs as JSON.
+- `put-secrets --path /portfolio-manager/secrets NAME ...` writes each named environment variable to Parameter Store as a SecureString parameter, or deletes the parameter when the value is empty.
 
-Secret values are read from environment variables named on the command line (`--secret-param OpenAIApiKey=OPENAI_API_KEY`), never passed as arguments or printed.
+Secret values are read from environment variables named on the command line, never passed as arguments or printed.
 
 **`scripts/configure_clerk.py`**: creates or updates the Clerk JWT template (`portfolio-manager`, with `aud` set to `portfolio-manager-api`) through Clerk’s Backend API, and derives the issuer URL from the publishable key. You never set the template up by hand.
 
@@ -174,7 +177,7 @@ Every merge or push to `main` deploys to AWS. Pull requests and other branches o
 4. Deploys the foundation stack, reusing an existing GitHub OIDC provider if there is one.
 5. Builds the api and agents images for the template’s architecture, tags them with the commit SHA and pushes them to ECR. If that tag already exists (a rollback or a re-run), it reuses the image instead of rebuilding. It passes the images to CloudFormation by digest.
 6. Creates or updates the Clerk JWT template and works out the issuer (`configure_clerk.py`).
-7. Deploys the data stack with the keys as hidden parameters.
+7. Writes the API keys to Parameter Store, then deploys the data stack.
 8. Deploys the backend stack, then the frontend stack. If the site’s address changed (always on the first deploy, or after adding a domain), it updates the backend again so `CLERK_AUTHORIZED_PARTIES` has the new address.
 9. Builds the React app with the Clerk publishable key and template name, uploads `assets/` with a one-year immutable cache and everything else with `no-cache`, and clears the CloudFront cache.
 10. Runs the smoke tests against the site.

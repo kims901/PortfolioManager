@@ -313,10 +313,11 @@ def test_push_is_optional():
     assert send_push("user", "", "hi").sent is False
 
 
-async def test_followup_research_max_two_and_never_overlapping():
+async def test_followup_research_is_capped_and_never_overlapping():
     import time as _time
 
     from backend.agents.trader import FollowUpResearch
+    from backend.shared.config import MAX_FOLLOWUP_RESEARCH
     from backend.shared.models import ResearchBrief, TraderRequest
 
     active = {"now": 0, "max": 0}
@@ -340,6 +341,47 @@ async def test_followup_research_max_two_and_never_overlapping():
     )
     follow = FollowUpResearch(req, invoke=fake_invoke)
     answers = await asyncio.gather(*[follow.ask(f"q{i}") for i in range(4)])
-    assert sum("Untrusted research data" in a for a in answers) == 2
-    assert sum("limit reached" in a for a in answers) == 2
+    assert sum("Untrusted research data" in a for a in answers) == MAX_FOLLOWUP_RESEARCH
+    assert sum("limit reached" in a for a in answers) == 4 - MAX_FOLLOWUP_RESEARCH
     assert active["max"] == 1
+
+
+# ---------------------------------------------------------------- API keys from Parameter Store
+
+
+def test_secrets_come_from_parameter_store_only_for_this_lambdas_names(aws, monkeypatch):
+    from backend.shared import config, secrets
+
+    ssm = boto3.client("ssm", region_name="us-east-1")
+    for name, value in (
+        ("OPENAI_API_KEY", "sk-open"),
+        ("TAVILY_API_KEY", " tv-key \n"),
+        ("CLERK_SECRET_KEY", "sk-clerk"),
+    ):
+        ssm.put_parameter(Name=f"/pm-test/secrets/{name}", Value=value, Type="SecureString")
+    monkeypatch.setenv("SECRETS_PATH", "/pm-test/secrets/")
+    # MASSIVE_API_KEY was never set, so it has no parameter and stays empty.
+    monkeypatch.setenv("SECRET_NAMES", "OPENAI_API_KEY, TAVILY_API_KEY,MASSIVE_API_KEY,NOT_A_KNOWN_KEY")
+    monkeypatch.setenv("OPENAI_API_KEY", "from-env-is-ignored-in-aws")
+    config.get_settings.cache_clear()
+    try:
+        secrets.reset_cache()
+        assert secrets.get_secret("OPENAI_API_KEY") == "sk-open"
+        assert secrets.get_secret("TAVILY_API_KEY") == "tv-key"
+        assert secrets.get_secret("MASSIVE_API_KEY") == ""
+        assert secrets.get_secret("CLERK_SECRET_KEY") == ""  # not in this Lambda's names
+    finally:
+        config.get_settings.cache_clear()
+
+
+def test_secrets_come_from_the_environment_locally(monkeypatch):
+    from backend.shared import config, secrets
+
+    monkeypatch.setenv("OPENAI_API_KEY", " sk-local ")
+    config.get_settings.cache_clear()
+    try:
+        secrets.reset_cache()
+        assert secrets.get_secret("OPENAI_API_KEY") == "sk-local"
+        assert secrets.get_secret("TAVILY_API_KEY") == ""
+    finally:
+        config.get_settings.cache_clear()

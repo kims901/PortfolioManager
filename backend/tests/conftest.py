@@ -11,7 +11,8 @@ for key in (
     "MASSIVE_API_KEY",
     "PUSHOVER_TOKEN",
     "CLERK_SECRET_KEY",
-    "SECRET_ARNS",
+    "SECRET_NAMES",
+    "SECRETS_PATH",
     "AWS_ENDPOINT_URL",
     "AWS_PROFILE",
 ):
