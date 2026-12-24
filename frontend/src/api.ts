@@ -183,6 +183,7 @@ export interface StyleOption {
   id: string;
   label: string;
   summary: string;
+  strategy?: string;
 }
 
 export class ApiError extends Error {

@@ -15,7 +15,7 @@ const presets: Preset[] = [
 describe("schedule form", () => {
   it("defaults to once a day in New York time and saves", async () => {
     const onSave = vi.fn();
-    renderWithProviders(<ScheduleForm initial={null} presets={presets} defaultMinutes={60} onSave={onSave} />);
+    renderWithProviders(<ScheduleForm initial={null} presets={presets} defaultMinutes={60} onSave={onSave} isPremium />);
     await userEvent.click(screen.getByRole("button", { name: "Save schedule" }));
     expect(onSave).toHaveBeenCalledWith({
       enabled: true,
@@ -28,14 +28,14 @@ describe("schedule form", () => {
 
   it("falls back to the first preset when the daily one is missing", async () => {
     const onSave = vi.fn();
-    renderWithProviders(<ScheduleForm initial={null} presets={presets.slice(1, 2)} defaultMinutes={60} onSave={onSave} />);
+    renderWithProviders(<ScheduleForm initial={null} presets={presets.slice(1, 2)} defaultMinutes={60} onSave={onSave} isPremium />);
     await userEvent.click(screen.getByRole("button", { name: "Save schedule" }));
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ kind: "interval", minutes: 60 }));
   });
 
   it("rejects intervals under 15 minutes", async () => {
     const onSave = vi.fn();
-    renderWithProviders(<ScheduleForm initial={null} presets={presets} defaultMinutes={60} onSave={onSave} />);
+    renderWithProviders(<ScheduleForm initial={null} presets={presets} defaultMinutes={60} onSave={onSave} isPremium />);
     await userEvent.selectOptions(screen.getByLabelText("How often"), "custom");
     const minutes = screen.getByLabelText("Minutes between runs");
     fireEvent.change(minutes, { target: { value: "10" } });
@@ -46,7 +46,7 @@ describe("schedule form", () => {
 
   it("accepts an advanced cron with a time zone and can pause", async () => {
     const onSave = vi.fn();
-    renderWithProviders(<ScheduleForm initial={null} presets={presets} defaultMinutes={60} onSave={onSave} />);
+    renderWithProviders(<ScheduleForm initial={null} presets={presets} defaultMinutes={60} onSave={onSave} isPremium />);
     await userEvent.click(screen.getByLabelText(/Schedule is on/));
     await userEvent.selectOptions(screen.getByLabelText("How often"), "advanced");
     const cron = screen.getByLabelText(/Cron expression/);
@@ -54,6 +54,16 @@ describe("schedule form", () => {
     await userEvent.type(cron, "30 9 ? * MON-FRI *");
     await userEvent.click(screen.getByRole("button", { name: "Save schedule" }));
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ enabled: false, kind: "cron", cron: "30 9 ? * MON-FRI *" }));
+  });
+
+  it("keeps Save enabled for a standard user and says scheduling is for Premium", async () => {
+    const onSave = vi.fn();
+    renderWithProviders(<ScheduleForm initial={null} presets={presets} defaultMinutes={60} onSave={onSave} />);
+    const save = screen.getByRole("button", { name: "Save schedule" });
+    expect(save).toBeEnabled();
+    await userEvent.click(save);
+    expect(screen.getByRole("alert")).toHaveTextContent("Only Premium clients can set the schedule.");
+    expect(onSave).not.toHaveBeenCalled();
   });
 
   it("validates cron shape", () => {

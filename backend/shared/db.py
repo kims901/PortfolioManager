@@ -344,8 +344,16 @@ class Repository:
     # ------------------------------------------------------------------ strategy
 
     def change_strategy(
-        self, user_id: str, strategy: str, reason: str, run_id: str | None, portfolio_value: Decimal
+        self,
+        user_id: str,
+        strategy: str,
+        reason: str,
+        run_id: str | None,
+        portfolio_value: Decimal,
+        source: str = "trader",
     ) -> int:
+        """Save a new strategy version. ``source`` is "trader" (the change_strategy tool) or
+        "user_edit" (the user on the Strategy page); "user" marks the starting style."""
         for _ in range(5):
             account = self.get_account(user_id)
             current = int(account.get("strategy_version") or 0)
@@ -378,7 +386,7 @@ class Repository:
                                     "run_id": run_id,
                                     "created_at": now,
                                     "portfolio_value": money(portfolio_value),
-                                    "source": "trader",
+                                    "source": source,
                                 },
                                 "ConditionExpression": "attribute_not_exists(version)",
                             }

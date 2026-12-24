@@ -12,6 +12,7 @@ import {
   type ScheduleConfig,
   type ScheduleResponse,
   type StrategyResponse,
+  type StyleOption,
   type Trade,
   type UserSettings,
 } from "./api";
@@ -52,6 +53,25 @@ export function useActivity() {
 export function useStrategy() {
   const api = useApi();
   return useQuery({ queryKey: ["strategy"], queryFn: () => api<StrategyResponse>("/api/strategy") });
+}
+
+export function useStyles(enabled = true) {
+  const api = useApi();
+  return useQuery({ queryKey: ["styles"], queryFn: () => api<StyleOption[]>("/api/styles"), enabled });
+}
+
+// The user rewrites the strategy; the trader follows the new version from the next run.
+export function useEditStrategy() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { strategy: string; note: string }) =>
+      api<{ version: number }>("/api/strategy", { method: "PUT", body: JSON.stringify(body) }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["strategy"] });
+      void qc.invalidateQueries({ queryKey: ["activity"] });
+    },
+  });
 }
 
 export function useSchedule() {
