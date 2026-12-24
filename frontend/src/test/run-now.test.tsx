@@ -66,6 +66,32 @@ describe("agent states", () => {
 });
 
 describe("Run now", () => {
+  it("opens the window without starting a run, and Start run starts it once", async () => {
+    let posts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/runs" && init?.method === "POST") {
+          posts += 1;
+          return jsonResponse({ run_id: "r-1", status: "queued" }, 202);
+        }
+        if (url === "/api/runs/r-1") return jsonResponse({ ...base, status: "queued", agent: null });
+        if (url.startsWith("/api/activity")) return jsonResponse({ logs: [], active_run: null });
+        return jsonResponse({ models: [] });
+      }),
+    );
+    renderWithProviders(<RunNowButton />);
+    await userEvent.click(screen.getByRole("button", { name: "Run now" }));
+    expect(await screen.findByText("Ready to start a run")).toBeInTheDocument();
+    expect(posts).toBe(0);
+    const start = screen.getByRole("button", { name: "Start run" });
+    await userEvent.click(start);
+    expect(await screen.findByRole("button", { name: "Run started" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Run started" }));
+    expect(posts).toBe(1);
+  });
+
   it("shows why a run could not start", async () => {
     const detail = "The market is closed, so the trader can't trade with live prices now.";
     vi.stubGlobal(
@@ -78,6 +104,7 @@ describe("Run now", () => {
     );
     renderWithProviders(<RunNowButton />);
     await userEvent.click(screen.getByRole("button", { name: "Run now" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Start run" }));
     expect(await screen.findByRole("dialog")).toHaveTextContent("Could not start the run");
     expect(screen.getByRole("alert")).toHaveTextContent(detail);
   });
@@ -93,6 +120,7 @@ describe("Run now", () => {
     );
     renderWithProviders(<RunNowButton />);
     await userEvent.click(screen.getByRole("button", { name: "Run now" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Start run" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Check that the backend is running");
   });
 
@@ -109,6 +137,7 @@ describe("Run now", () => {
     );
     renderWithProviders(<RunNowButton />);
     await userEvent.click(screen.getByRole("button", { name: "Run now" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Start run" }));
     expect(await screen.findByText("Researcher is working")).toBeInTheDocument();
     const cards = screen.getAllByRole("listitem");
     expect(cards.map((c) => c.getAttribute("data-state"))).toEqual(["done", "working", "waiting"]);
@@ -138,6 +167,7 @@ describe("Run now", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderWithProviders(<RunNowButton />);
     await userEvent.click(screen.getByRole("button", { name: "Run now" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Start run" }));
     await userEvent.click(await screen.findByRole("button", { name: "Cancel run" }));
     expect(await screen.findByText("Run cancelled")).toBeInTheDocument();
     expect(screen.getAllByRole("listitem").map((c) => c.getAttribute("data-state"))).toEqual(["done", "done", "cancelled"]);
@@ -177,6 +207,7 @@ describe("Run now", () => {
     );
     renderWithProviders(<RunNowButton />);
     await userEvent.click(screen.getByRole("button", { name: "Run now" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Start run" }));
     expect(await screen.findByText("Searching the web")).toBeInTheDocument();
     expect(screen.getByText("Reading a web page")).toBeInTheDocument();
     expect(screen.getByText("Thinking")).toBeInTheDocument();
