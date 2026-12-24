@@ -1,7 +1,7 @@
 """API keys. Locally from `.env`; in AWS from Parameter Store, read at cold start.
 
 Each key is a SecureString parameter at SECRETS_PATH/<NAME> (for example
-/portfolio-manager/secrets/OPENAI_API_KEY), written by the deploy workflow from
+/portfolio-manager/secrets/TAVILY_API_KEY), written by the deploy workflow from
 GitHub secrets. Lambda environment variables hold only the path and the names
 this function may read (SECRET_NAMES), never the values. Values are cached for
 the life of the container and are never logged or returned by any API.
@@ -19,10 +19,6 @@ KNOWN_KEYS = (
     "TAVILY_API_KEY",
     "MASSIVE_API_KEY",
     "PUSHOVER_TOKEN",
-    "DEEPSEEK_API_KEY",
-    "GOOGLE_API_KEY",
-    "GROK_API_KEY",
-    "OPENROUTER_API_KEY",
     "CLERK_SECRET_KEY",
 )
 

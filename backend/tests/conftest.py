@@ -15,6 +15,8 @@ for key in (
     "SECRETS_PATH",
     "AWS_ENDPOINT_URL",
     "AWS_PROFILE",
+    "BEDROCK_AWS_PROFILE",
+    "BEDROCK_REGION",
 ):
     os.environ.pop(key, None)
 os.environ.update(
@@ -31,6 +33,7 @@ os.environ.update(
         "SCHEDULER_ROLE_ARN": "arn:aws:iam::123456789012:role/scheduler",
         "SCHEDULE_DLQ_ARN": "arn:aws:sqs:us-east-1:123456789012:dlq",
         "DAILY_RUN_CAP": "5",
+        "USE_MANY_MODELS": "false",  # a local .env may turn it on; the tests expect the default
     }
 )
 

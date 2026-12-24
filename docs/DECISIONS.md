@@ -19,6 +19,7 @@
 | The trader called the researcher freely | Initial research is chosen by the Planner and done before the Trader starts; the Trader may ask at most 2 follow-ups, one at a time | Bounded cost and time; fits Lambda's 15 minutes |
 | Dark dashboard with yellow accents (reference `styles.css`) | A light, professional look by default with a matching dark theme: blue accent, KPI tiles, allocation, a holdings table, and original SVG illustrations on the landing and sign-in pages | Requested by the owner after reviewing screenshots. The dark theme is still one click away |
 | One model per trader, used by the trader and its researcher | Separate trader and researcher model settings (`trader_model`, `researcher_model`); an older account with only `model` uses it for both | Requested by the owner, so a cheaper model can do research while a stronger one makes the trading decisions, or the reverse |
+| Models called through each provider's API (OpenAI by default) | All models on Amazon Bedrock through the Converse API, with our own Agents SDK model class (`shared/bedrock.py`); Amazon Nova 2 Lite by default | Requested by the owner. No model keys to store (IAM instead), one bill, and one code path for Amazon, OpenAI and DeepSeek models. Converse is used because Nova supports neither Chat Completions nor native JSON-schema output, so structured output is asked for in the prompt, checked, and retried once |
 | No Planner | A Planner Lambda: code for hours, locks, limits, mode, ordering and status; one LLM call for the research focus | Use plain code wherever an LLM is not needed |
 
 ## Problems in the reference that were fixed (each has a test in `backend/tests/test_reference_fixes.py`)
@@ -43,18 +44,21 @@
 8. **Trace ID parsing.** The activity log takes the user and run from trace metadata.
 9. **Types.** Tickers are normalized, money is `Decimal`, and timestamps are UTC.
 
-## Model IDs (checked December 2026)
+## Model IDs (checked December 24, 2026, on AWS's Bedrock model cards)
 
-| Spec ID | Status | Notes |
-|---|---|---|
-| `gpt-5.4-mini` | Available | Default and Planner model |
-| `gpt-5.5` | Available | Alias of `gpt-5.5-2026-04-23` |
-| `deepseek-v4-flash` | **Legacy name, still accepted** | DeepSeek's docs say requests are served by DeepSeek-V4.1-Flash and recommend the new ID `deepseek-flash` |
-| `gemini-3.5-flash` | **Deprecated** | Google's model page says it is routed automatically to `gemini-3.6-flash` |
-| `grok-4.3` | Released (June 2026) | Confirmed through AWS Bedrock's model card and other listings; xAI's own docs were not checked directly |
+All models run on Amazon Bedrock. The app stores a short ID per account and maps it to the
+Bedrock ID in `backend/shared/config.py` (`MODEL_OPTIONS`).
 
-The IDs are kept exactly as specified (in `backend/shared/config.py`, `SELECTABLE_MODELS`), since
-all of them still work. Switch the two outdated ones there if you prefer the current names.
+| App ID | Bedrock ID | Status | Notes |
+|---|---|---|---|
+| `amazon.nova-2-lite` | `us.amazon.nova-2-lite-v1:0` | Active | Default and Planner model. Converse only; no native structured outputs |
+| `amazon.nova-pro` | `us.amazon.nova-pro-v1:0` | Active (first-generation Nova) | Nova 2 Pro is still in preview, so it isn't offered |
+| `openai.gpt-5.6-luna` | `us.openai.gpt-5.6-luna` | Active | OpenAI's fast, low-cost model; the closest match to `gpt-5.4-mini`, which isn't on Bedrock |
+| `openai.gpt-5.5` | `us.openai.gpt-5.5` | Active | Replaces the direct-API `gpt-5.5` |
+| `deepseek.v3.2` | `deepseek.v3.2` | Active (in-Region only) | DeepSeek V4 isn't on Bedrock, so this replaces `deepseek-v4-flash` |
+
+Gemini and Grok were dropped from the list: Gemini isn't on Bedrock, and the owner asked for
+Amazon, OpenAI and DeepSeek models. Accounts that saved an old model ID fall back to the default.
 
 ## Other choices
 

@@ -64,7 +64,7 @@ minimum permissions (`contents: read`, plus `id-token: write` only for the deplo
 |---|---|---|
 | `RUN_EVERY_N_MINUTES` | 60 | Starting value for a custom interval (minimum 15). New schedules default to the "once a day at 9:45 on weekdays" preset |
 | `RUN_EVEN_WHEN_MARKET_IS_CLOSED` | false | When false, the Planner stops before any LLM call if NYSE is closed (simulator mode is always open) |
-| `USE_MANY_MODELS` | false | When true, each user picks a trader model and a researcher model in Settings. The planner always uses gpt-5.4-mini |
+| `USE_MANY_MODELS` | true | When true, each user picks a trader model and a researcher model in Settings (Amazon, OpenAI or DeepSeek models on Bedrock). When false, everyone uses Amazon Nova 2 Lite. The planner always uses Amazon Nova 2 Lite |
 | `DAILY_RUN_CAP` | 24 | Agent runs per user per UTC day |
 | `API_REQUESTS_PER_MINUTE` | 120 | Signed-in API requests per user per minute (429 after that); 0 turns it off |
 | `ENABLE_WAF`, `WAF_RATE_LIMIT` | true, 1000 | Per-IP rate rule on CloudFront (requests per 5 minutes) |
@@ -75,6 +75,49 @@ minimum permissions (`contents: read`, plus `id-token: write` only for the deplo
 | `DOMAIN_NAME`, `CERTIFICATE_ARN`, `HOSTED_ZONE_ID` | empty | Optional custom domain. Give a us-east-1 ACM certificate, or a Route 53 zone to create and validate one |
 
 Keep `STACK_PREFIX` as `portfolio-manager`: the deploy role's permissions are scoped to it.
+
+## Amazon Bedrock
+
+The Planner, Researcher and Trader call their models on Amazon Bedrock with the Converse API
+(`backend/shared/bedrock.py`), from us-east-1. No model API key is stored anywhere: each agent
+Lambda's role has `bedrock:InvokeModel` on the models in `MODEL_OPTIONS`
+(`backend/shared/config.py`), in the `BedrockModels` statement of `infra/backend.yaml`.
+
+| Model (Settings label) | Bedrock ID | Notes |
+|---|---|---|
+| Amazon Nova 2 Lite | `us.amazon.nova-2-lite-v1:0` | Default and Planner model |
+| Amazon Nova Pro | `us.amazon.nova-pro-v1:0` | |
+| OpenAI GPT-5.6 Luna | `us.openai.gpt-5.6-luna` | Needs the one-time subscription below |
+| OpenAI GPT-5.5 | `us.openai.gpt-5.5` | Needs the one-time subscription below; much the most expensive |
+| DeepSeek V3.2 | `deepseek.v3.2` | Runs in us-east-1 only (no cross-Region profile) |
+
+A `us.` ID is a US cross-Region inference profile: Bedrock may serve a call from us-east-1,
+us-east-2 or us-west-2, so the IAM statement allows the model in any Region. Nova 2 Lite and
+the OpenAI models aren't offered in-Region in us-east-1, which is why profiles are used.
+
+**One-time steps in the AWS account**
+
+1. Amazon and DeepSeek models are available by default. Nothing to do.
+2. OpenAI models are sold through AWS Marketplace. The first call subscribes the account, and
+   that call must come from someone with `aws-marketplace:Subscribe`,
+   `aws-marketplace:Unsubscribe` and `aws-marketplace:ViewSubscriptions`. The Lambda roles
+   don't have these on purpose. As an admin, open each OpenAI model once in the Bedrock console
+   (Model catalog, then the playground) and send a message. Until then, runs with an OpenAI
+   model fail with `model_auth` (`Bedrock AccessDeniedException`).
+3. Using a third-party model (OpenAI, DeepSeek) the first time accepts its end user license
+   agreement, so read it first in the Model catalog.
+
+**Running it on your Mac.** `uv run python -m backend.local_server` keeps DynamoDB and S3 in
+memory but calls the real Bedrock. It signs Bedrock calls with the AWS profile named by
+`BEDROCK_AWS_PROFILE` in `.env` (default `default`), because the local server replaces the
+usual AWS credentials with fake ones for its in-memory services. Set up that profile with
+`aws configure` (access keys) or `aws configure sso`, with `bedrock:InvokeModel` on the models
+above, and do the one-time OpenAI step above if you want to try those models. `BEDROCK_REGION`
+(default `us-east-1`) is where calls go. The mocked cycle and the tests never call Bedrock.
+
+**Tracing.** The Agents SDK traces still go to the activity log and the JSON logs. They go to
+the OpenAI Traces page only when the optional `OPENAI_API_KEY` secret is set; without it the
+SDK's OpenAI exporter is turned off.
 
 ## Clerk production instances
 

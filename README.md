@@ -23,11 +23,11 @@ how its trades actually performed.
 |---|---|---|
 | AWS account | Hosting (us-east-1) | aws.amazon.com. An IAM user with admin rights for the first deploy |
 | Clerk | Sign-up, sign-in, password reset | clerk.com: create an application; copy the publishable and secret keys |
-| OpenAI | The Planner, Researcher and Trader models | platform.openai.com |
+| Amazon Bedrock (in the same AWS account) | The Planner, Researcher and Trader models: Amazon Nova by default, OpenAI GPT and DeepSeek to choose from | Nothing to sign up for; see "Amazon Bedrock" in docs/DEPLOYMENT.md for the one-time steps |
 | Tavily | Web search for the Researcher | tavily.com (free tier works for light use) |
 | Massive (optional) | Live prices and Massive's market data MCP server | massive.com. Without it, prices are simulated |
 | Pushover (optional) | Push summaries after each run | pushover.net: create an application for the token; each user adds their own user key in Settings |
-| DeepSeek, Google, xAI, OpenRouter (optional) | Other models, when `USE_MANY_MODELS` is true | Each provider's console |
+| OpenAI (optional) | Only to view agent traces on the OpenAI Traces page; no model calls use it | platform.openai.com |
 
 In Clerk, turn on **email verification** and **password** sign-in (Configure > User &
 authentication). The API also needs a Clerk JWT template. The deploy workflow creates it in AWS
@@ -42,7 +42,8 @@ Prerequisites: **Python 3.13**, **uv**, **Node.js 22**, and git.
 ```bash
 brew install uv node@22 git          # or install Node 22 from nodejs.org
 git clone https://github.com/kims901/PortfolioManager.git && cd PortfolioManager
-cp .env.example .env                 # then fill in your Clerk dev keys, OPENAI_API_KEY, TAVILY_API_KEY
+cp .env.example .env                 # then fill in your Clerk dev keys and TAVILY_API_KEY
+aws configure                        # AWS credentials for Bedrock (or `aws configure sso`); see below
 cp frontend/.env.example frontend/.env.local   # put the same Clerk publishable key here
 uv sync
 npm ci --prefix frontend
@@ -84,9 +85,12 @@ uv run python -m backend.local_server   # API on http://127.0.0.1:8000
 cd frontend && npm run dev              # site on http://localhost:5173
 ```
 
-The local server replaces DynamoDB, S3 and EventBridge Scheduler with an in-memory mock, so it
-never touches AWS (and data is lost when you stop it). **Run now** runs a real cycle with your
-`.env` keys. Saved schedules do not fire locally.
+The local server replaces DynamoDB, S3 and EventBridge Scheduler with an in-memory mock (data
+is lost when you stop it). **Run now** runs a real cycle with your `.env` keys and calls the
+models on Amazon Bedrock, the only real AWS service it uses. It signs those calls with the AWS
+profile named by `BEDROCK_AWS_PROFILE` in `.env` (default `default`; create it with
+`aws configure` or `aws configure sso`), which needs `bedrock:InvokeModel` (see "Amazon
+Bedrock" in docs/DEPLOYMENT.md). Saved schedules do not fire locally.
 
 Without any keys you can still run two complete, fully mocked cycles (one trade run, one
 rebalance run) with the real MCP servers and database code:
@@ -109,9 +113,11 @@ Add these under **Settings > Secrets and variables > Actions > Secrets**:
 |---|---|
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Yes, until you switch to the OIDC role |
 | `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | Yes (use your Clerk **production** instance keys for a public site) |
-| `OPENAI_API_KEY`, `TAVILY_API_KEY` | Yes |
-| `MASSIVE_API_KEY`, `PUSHOVER_TOKEN` | Optional |
-| `DEEPSEEK_API_KEY`, `GOOGLE_API_KEY`, `GROK_API_KEY`, `OPENROUTER_API_KEY` | Optional |
+| `TAVILY_API_KEY` | Yes |
+| `MASSIVE_API_KEY`, `PUSHOVER_TOKEN`, `OPENAI_API_KEY` (traces only) | Optional |
+
+The models need no key: the Lambda roles call Amazon Bedrock with IAM permissions from
+`infra/backend.yaml`.
 
 Changing a secret and re-running the deploy updates it in AWS Systems Manager Parameter Store
 (SecureString parameters under `/portfolio-manager/secrets/`).
@@ -141,7 +147,7 @@ an earlier commit.
 
 ## Estimated monthly cost
 
-For one or a few users on `gpt-5.4-mini`. New schedules default to once a day at 9:45 on
+For one or a few users on the default model, Amazon Nova 2 Lite on Bedrock. New schedules default to once a day at 9:45 on
 weekdays (about 21 runs a month); hourly runs during market hours are about 150.
 
 | Item | Estimate |
@@ -151,11 +157,21 @@ weekdays (about 21 runs a month); hourly runs during market hours are about 150.
 | Lambda, API Gateway, DynamoDB, S3, Scheduler, SQS | $0 to $5 (mostly within free tiers) |
 | ECR image storage (last 5 images), CloudWatch logs and alarms | $1 to $3 |
 | **AWS total** | **about $1 to $8** |
-| OpenAI `gpt-5.4-mini` (at most 20 agent turns and 1 follow-up research per run) | roughly $0.10 to $0.15 per run: about $3 a month once a day, about $20 hourly in market hours |
+| Bedrock, Amazon Nova 2 Lite (at most 20 agent turns and 1 follow-up research per run) | roughly $0.05 to $0.08 per run: about $1.50 a month once a day, about $10 hourly in market hours |
 | Tavily | free tier (1,000 credits a month) covers daily runs; paid plans otherwise |
 
-Model prices were taken from OpenAI's model page in December 2026; check current pricing. Each
-run in the app shows its real token count. Set `MONTHLY_BUDGET_USD` and `ALARM_EMAIL` for a
+Per-run cost by model, for a typical run of about 100,000 input and 8,000 output tokens (Bedrock
+prices for US inference profiles, December 2026; check current pricing):
+
+| Model | Per run |
+|---|---|
+| Amazon Nova 2 Lite (default) | about $0.06 |
+| Amazon Nova Pro | about $0.11 |
+| OpenAI GPT-5.6 Luna | about $0.03 |
+| OpenAI GPT-5.5 | about $0.80 |
+| DeepSeek V3.2 | about $0.08 |
+
+Each run in the app shows its real token count. Set `MONTHLY_BUDGET_USD` and `ALARM_EMAIL` for a
 budget alert, and `DAILY_RUN_CAP` to bound model spend per user.
 
 ## Troubleshooting

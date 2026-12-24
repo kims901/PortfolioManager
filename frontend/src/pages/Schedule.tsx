@@ -8,7 +8,7 @@ import { RunNowButton } from "./Home";
 const MIN_MINUTES = 15;
 const CUSTOM = "custom";
 const ADVANCED = "advanced";
-// New schedules start at once a day: every run pays for OpenAI and Tavily calls.
+// New schedules start at once a day: every run pays for Bedrock model and Tavily calls.
 const DEFAULT_PRESET = "daily_open";
 
 function timezones(): string[] {
@@ -95,7 +95,7 @@ export function ScheduleForm({
           <option value={CUSTOM}>Custom interval</option>
           <option value={ADVANCED}>Advanced (cron)</option>
         </select>
-        <span className="hint">Each run uses paid OpenAI and Tavily calls, so fewer runs cost less.</span>
+        <span className="hint">Each run uses paid AI model and Tavily calls, so fewer runs cost less.</span>
       </div>
       {preset === CUSTOM && (
         <div className="field">

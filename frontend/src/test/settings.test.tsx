@@ -15,12 +15,13 @@ vi.mock("@clerk/react", () => ({
 
 const settings = {
   use_many_models: true,
-  trader_model: "gpt-5.4-mini",
-  researcher_model: "gpt-5.4-mini",
+  trader_model: "amazon.nova-2-lite",
+  researcher_model: "amazon.nova-2-lite",
   models: [
-    { id: "gpt-5.4-mini", label: "GPT 5.4 mini" },
-    { id: "gpt-5.5", label: "GPT 5.5" },
-    { id: "grok-4.3", label: "Grok 4.3" },
+    { id: "amazon.nova-2-lite", label: "Amazon Nova 2 Lite", provider: "Amazon" },
+    { id: "amazon.nova-pro", label: "Amazon Nova Pro", provider: "Amazon" },
+    { id: "openai.gpt-5.5", label: "OpenAI GPT-5.5", provider: "OpenAI" },
+    { id: "deepseek.v3.2", label: "DeepSeek V3.2", provider: "DeepSeek" },
   ],
   pushover_configured: false,
   push_available: true,
@@ -40,20 +41,30 @@ describe("settings models", () => {
 
     await userEvent.selectOptions(
       await screen.findByLabelText("Trader model"),
-      "gpt-5.5",
+      "openai.gpt-5.5",
     );
     await userEvent.selectOptions(
       screen.getByLabelText("Researcher model"),
-      "grok-4.3",
+      "deepseek.v3.2",
     );
 
     await waitFor(() => {
       const bodies = fetchMock.mock.calls
         .filter((c) => c[1]?.method === "PUT")
         .map((c) => JSON.parse(String(c[1]?.body)));
-      expect(bodies).toContainEqual({ trader_model: "gpt-5.5" });
-      expect(bodies).toContainEqual({ researcher_model: "grok-4.3" });
+      expect(bodies).toContainEqual({ trader_model: "openai.gpt-5.5" });
+      expect(bodies).toContainEqual({ researcher_model: "deepseek.v3.2" });
     });
+    vi.unstubAllGlobals();
+  });
+
+  it("groups the models by provider, Amazon first", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(settings)));
+    renderWithProviders(<Settings />, "/settings");
+    const select = await screen.findByLabelText("Trader model");
+    const groups = Array.from(select.querySelectorAll("optgroup")).map((g) => g.label);
+    expect(groups).toEqual(["Amazon", "OpenAI", "DeepSeek"]);
+    expect(select).toHaveValue("amazon.nova-2-lite");
     vi.unstubAllGlobals();
   });
 
