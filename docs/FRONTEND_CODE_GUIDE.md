@@ -104,6 +104,7 @@ This is a client-side guard for a good experience only. The real protection is t
 | `useStrategy`, `useSchedule`, `useSettings` | `GET /api/strategy`, `/api/schedule`, `/api/settings` | On load and after related saves |
 | `useRunNow` | `POST /api/runs` | Invalidates activity, runs and portfolio |
 | `useRun` | `GET /api/runs/{id}` | Polls every 2 s until the run ends, then refreshes the dashboard data (for the Run now overlay) |
+| `useCancelRun` | `POST /api/runs/{id}/cancel` | Puts the cancelled run in the cache and invalidates activity, runs, portfolio and trades |
 | `useSaveSchedule`, `useDeleteSchedule` | `PUT` and `DELETE /api/schedule` | Invalidates schedule |
 
 The polling design is worth noticing: the app is quiet when nothing is running, and switches to 3-second polling of activity the moment the backend reports an `active_run`, then stops when the run ends. That keeps API Gateway and Lambda costs low. `useRuns` calls `useActivity` inside itself to know whether to poll; both share the `activity` cache key, so it doesn’t double the requests. To change the cadence, edit `PORTFOLIO_REFRESH_MS` and `ACTIVITY_POLL_MS` at the top.
@@ -122,7 +123,7 @@ Each page follows the same pattern: call one or more hooks, show `Loading` while
 
 **`src/pages/Home.tsx`**: the dashboard at `/home`, and the biggest page. It uses `usePortfolio`, `useTrades` and `useActivity` and lays out, top to bottom:
 
-- A header with `RunNowButton` (exported, also used on Schedule). The button posts to `/api/runs` and opens `RunOverlay`, which shows the Planner, Researcher and Trader as three cards (waiting, working, done, failed or skipped) from the run's `status` and `agent` fields. If the run can't start, the overlay shows the API's reason (for example that the market is closed) or that the backend can't be reached. While a run is active the button shows its status, and clicking it opens the overlay for that run.
+- A header with `RunNowButton` (exported, also used on Schedule). The button posts to `/api/runs` and opens `RunOverlay`, which shows the Planner, Researcher and Trader as three cards (waiting, working, done, failed or skipped) from the run's `status` and `agent` fields. If the run can't start, the overlay shows the API's reason (for example that the market is closed) or that the backend can't be reached. While a run is active the button shows its status, and clicking it opens the overlay for that run. While the run works, the overlay has a Cancel run button; a cancelled run shows the agent where it stopped as Cancelled and the rest as Skipped.
 - A hero card: portfolio value, P/L against the fixed $10,000 start (`STARTING_CASH`), next run mode, strategy version, and market source.
 - Four stat tiles: cash, invested (summed from holdings), number of positions, and the trader and researcher models.
 - `PortfolioChart` (value over time) beside `Allocation`, a horizontal stacked bar plus legend computed here from holdings and cash.

@@ -116,6 +116,18 @@ export function useRunNow() {
   });
 }
 
+export function useCancelRun() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (runId: string) => api<Run>(`/api/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" }),
+    onSuccess: (run) => {
+      qc.setQueryData(["run", run.run_id], run);
+      for (const key of ["activity", "runs", "portfolio", "trades"]) void qc.invalidateQueries({ queryKey: [key] });
+    },
+  });
+}
+
 export function useSaveSchedule() {
   const api = useApi();
   const qc = useQueryClient();

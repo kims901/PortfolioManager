@@ -16,6 +16,7 @@ from typing import Any
 
 from agents import Agent, ModelSettings, Runner
 
+from backend.agents.cancel import is_cancelled
 from backend.agents.common import classify_error, resolve_model, run_config, setup_tracing
 from backend.agents.templates import planner_instructions, planner_message
 from backend.shared.config import (
@@ -140,6 +141,18 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
         repo.write_log(user_id, "trace", f"Run skipped: {SKIP_REASONS.get(status, status)}", run_id=run_id)
         return {"run_id": run_id, "status": status}
 
+    def stop_if_cancelled(**extra: Any) -> dict[str, Any] | None:
+        """The user cancelled the run: keep it cancelled and stop (the API already freed the lock)."""
+        if not is_cancelled(repo, user_id, run_id):
+            return None
+        repo.update_run(user_id, run_id, status="cancelled", **extra)
+        log.info("run cancelled", extra={"stage": stage})
+        return {"run_id": run_id, "status": "cancelled"}
+
+    stage = "setup"  # which step was running, for the error message and logs
+    if stopped := stop_if_cancelled():  # cancelled while still queued
+        return stopped
+
     account = repo.find_account(user_id)
     if not account:
         return {"run_id": run_id, "status": "skipped_not_ready"}
@@ -158,7 +171,6 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
         return record("skipped_locked", error="Another run for this user is in progress.")
 
     status = "failed"
-    stage = "setup"  # which step was running, for the error message and logs
     mode: Mode = "rebalance" if account.get("next_mode") == "rebalance" else "trade"
     # Scheduled runs use the schedule's models. Premium comes from Clerk (no session token here).
     model, researcher_model = user_models(
@@ -187,6 +199,9 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
         else:
             repo.put_run(user_id, run_id, **fields)
         repo.write_log(user_id, "trace", f"Run started ({mode})", run_id=run_id)
+        if stopped := stop_if_cancelled():
+            status = "cancelled"
+            return stopped
 
         log.info("run started", extra={"mode": mode, "model": model, "researcher_model": researcher_model})
 
@@ -200,6 +215,9 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
                 error_type, error = classify_error(e)
                 focus_step.update(outcome="fallback", error_type=error_type, error=error)
                 focus = _default_focus(mode, [p.symbol for p in facts.positions])
+        if stopped := stop_if_cancelled():
+            status = "cancelled"
+            return stopped
         repo.update_run(user_id, run_id, focus=focus.model_dump(), agent="researcher")
 
         stage = "research"
@@ -220,6 +238,9 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
                 ok=False, error=f"{type(e).__name__}: {str(e)[:200]}", error_type=_error_type(e)
             )
         tokens += research.tokens
+        if stopped := stop_if_cancelled(tokens=tokens, duration_s=round(time.time() - t0, 1)):
+            status = "cancelled"
+            return stopped
         if not research.ok or research.brief is None:
             status = "research_failed"
             repo.finish_run(
@@ -256,6 +277,9 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
             deps.invoke(settings.trader_function, trader_payload, int(min(remaining, TRADER_LAMBDA_TIMEOUT_S + 10)))
         )
         tokens += trader.tokens
+        if stopped := stop_if_cancelled(tokens=tokens, duration_s=round(time.time() - t0, 1)):
+            status = "cancelled"
+            return stopped
         stage = "save"
         try:
             repo.record_value(user_id, portfolio_value(repo.get_account(user_id), prices), reason="run_end")
@@ -291,6 +315,12 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
             repo.write_log(user_id, "trace", "Trader failed; see the run for the error", run_id=run_id)
         return {"run_id": run_id, "status": status}
     except Exception as e:  # noqa: BLE001 - always save a final status
+        try:
+            if stop_if_cancelled(tokens=tokens, duration_s=round(time.time() - t0, 1)):
+                status = "cancelled"  # the step failed because the user stopped it
+                return {"run_id": run_id, "status": status}
+        except Exception:  # noqa: BLE001 - fall through and record the failure
+            log.warning("could not check whether the run was cancelled", exc_info=True)
         status = "failed"
         log.error("run failed", exc_info=True, extra={"stage": stage, "error_type": _error_type(e)})
         try:

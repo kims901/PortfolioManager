@@ -229,6 +229,27 @@ def test_a_run_that_never_finished_does_not_block_run_now(client, repo):
     assert old["status"] == "failed" and old["error_type"] == "stale"
 
 
+def test_cancel_a_running_run_frees_run_now(client, repo):
+    from backend.shared.limits import Locks
+
+    onboard(client)
+    with mock.patch.object(app_module, "invoke_async"):
+        run_id = client.post("/api/runs", headers=auth()).json()["run_id"]
+    repo.update_run("user_alice", run_id, status="running", agent="researcher")
+    Locks(repo).acquire("user_alice", "run", run_id, 600)
+
+    assert client.post(f"/api/runs/{run_id}/cancel", headers=auth("user_bob")).status_code == 404
+    r = client.post(f"/api/runs/{run_id}/cancel", headers=auth())
+    assert r.status_code == 200 and r.json()["status"] == "cancelled" and r.json()["agent"] == "researcher"
+    run = repo.get_run("user_alice", run_id)
+    assert run["cancel_requested"] is True and run["error_type"] == "cancelled"
+    assert Locks(repo).holder("user_alice", "run") is None
+    assert client.get("/api/activity", headers=auth()).json()["active_run"] is None
+    assert client.post(f"/api/runs/{run_id}/cancel", headers=auth()).status_code == 409  # already over
+    with mock.patch.object(app_module, "invoke_async"):
+        assert client.post("/api/runs", headers=auth()).status_code == 202
+
+
 def test_run_now_requires_a_style(client):
     client.post("/api/me", headers=auth())
     assert client.post("/api/runs", headers=auth()).status_code == 409

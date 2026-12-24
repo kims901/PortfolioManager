@@ -730,6 +730,8 @@ table.runs td p { margin: 6px 0 0; }
 .run-panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
 .run-panel-head h2 { margin: 2px 0 4px; font-size: 20px; font-weight: 650; letter-spacing: -0.01em; }
 .run-panel-head p { margin: 0; font-size: 13.5px; }
+.run-panel-actions { flex-wrap: nowrap; }
+.run-cancel-error { margin: -8px 0 16px; font-size: 13.5px; }
 
 .agent-flow {
   list-style: none;
@@ -774,6 +776,8 @@ table.runs td p { margin: 6px 0 0; }
 .agent-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: agent-blink 1s ease-in-out infinite; }
 
 .agent-card[data-state="waiting"], .agent-card[data-state="skipped"] { opacity: 0.62; }
+.agent-card[data-state="cancelled"] { border-color: var(--warn-border); background: var(--warn-soft); }
+.agent-card[data-state="cancelled"] .agent-icon { background: var(--warn-border); color: var(--warn-fg); }
 .agent-card[data-state="working"] {
   border-color: var(--accent);
   background: var(--accent-soft);

@@ -1,13 +1,14 @@
 // The Run now overlay: the Planner, Researcher and Trader as three cards, each showing
 // whether it is waiting, working, done, failed or skipped. It follows the real run record
 // (its status and its `agent` field) through `useRun`, which polls until the run ends.
+// While the run works, Cancel run stops it (POST /api/runs/{id}/cancel).
 
 import { useEffect, useRef, type ReactNode } from "react";
-import type { AgentId, Run } from "../api";
-import { isRunOver, useRun, useSettings } from "../hooks";
+import { ApiError, SERVER_UNREACHABLE, type AgentId, type Run } from "../api";
+import { isRunOver, useCancelRun, useRun, useSettings } from "../hooks";
 import { Icon } from "./Icons";
 
-type AgentState = "waiting" | "working" | "done" | "failed" | "skipped";
+type AgentState = "waiting" | "working" | "done" | "failed" | "skipped" | "cancelled";
 
 const AGENTS: { id: AgentId; name: string; role: string; icon: (s?: number) => ReactNode }[] = [
   { id: "planner", name: "Planner", role: "Checks the portfolio and picks what to research", icon: Icon.note },
@@ -21,6 +22,7 @@ const STATE_LABELS: Record<AgentState, [string, string]> = {
   done: ["Done", "up"],
   failed: ["Failed", "down"],
   skipped: ["Skipped", ""],
+  cancelled: ["Cancelled", "warn"],
 };
 
 const SKIP_REASONS: Record<string, string> = {
@@ -40,9 +42,10 @@ export function agentStates(run: Run | undefined): Record<AgentId, AgentState> {
   const current: AgentId = status === "research_failed" ? "researcher" : (run.agent ?? "planner");
   const at = order.indexOf(current);
   const failed = isRunOver(status);
+  const stoppedAs: AgentState = status === "cancelled" ? "cancelled" : "failed";
   order.forEach((id, i) => {
     if (i < at) states[id] = "done";
-    else if (i === at) states[id] = failed ? "failed" : "working";
+    else if (i === at) states[id] = failed ? stoppedAs : "working";
     else states[id] = failed ? "skipped" : "waiting";
   });
   return states;
@@ -56,6 +59,7 @@ function clip(text: string | null | undefined, n = 220): string {
 function agentDetail(id: AgentId, state: AgentState, run: Run | undefined): string {
   if (!run) return "";
   if (state === "failed") return run.error || "This step failed.";
+  if (state === "cancelled") return "Stopped here when you cancelled the run.";
   if (id === "planner" && run.focus) return `Focus: ${clip(run.focus.focus, 160)}`;
   if (id === "researcher" && run.brief) {
     const n = run.brief.sources.length;
@@ -75,13 +79,14 @@ function headline(run: Run | undefined, startError: string | null, starting: boo
   if (run.status === "queued") return ["Run queued", "The Planner is about to start."];
   if (run.status === "running") {
     const name = AGENTS.find((a) => a.id === (run.agent ?? "planner"))?.name ?? "Planner";
-    return [`${name} is working`, run.mode ? `A ${run.mode} run. You can close this; the run keeps going.` : ""];
+    return [`${name} is working`, `${run.mode ? `A ${run.mode} run. ` : ""}Hide keeps it going; Cancel run stops it.`];
   }
   if (run.status === "succeeded") {
     const trades = run.trades ?? 0;
     return ["Run finished", `${trades} trade${trades === 1 ? "" : "s"}${run.duration_s ? ` in ${Math.round(run.duration_s)} s` : ""}.`];
   }
   if (run.status.startsWith("skipped")) return ["Run skipped", SKIP_REASONS[run.status] ?? run.error ?? ""];
+  if (run.status === "cancelled") return ["Run cancelled", "You stopped this run. Any trade it made before that stays."];
   return ["Run failed", run.error || "The run stopped with an error."];
 }
 
@@ -101,6 +106,13 @@ export function RunOverlay({
   const models = useSettings().data?.models ?? [];
   const modelLabel = (id: string | null | undefined) => (id ? (models.find((m) => m.id === id)?.label ?? id) : null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const cancel = useCancelRun();
+  const canCancel = !!runId && !!run && !isRunOver(run.status);
+  const cancelError = cancel.isError
+    ? cancel.error instanceof ApiError
+      ? cancel.error.message
+      : SERVER_UNREACHABLE
+    : null;
   const states = agentStates(run);
   const over = !!startError || isRunOver(run?.status);
   const [title, sub] = headline(run, startError ?? (query.isError ? (query.error as Error).message : null), starting);
@@ -126,10 +138,22 @@ export function RunOverlay({
               </p>
             )}
           </div>
-          <button ref={closeRef} className={over ? "btn btn-primary" : "btn"} onClick={onClose}>
-            {over ? "Close" : "Hide"}
-          </button>
+          <div className="row run-panel-actions">
+            {canCancel && (
+              <button className="btn btn-danger" disabled={cancel.isPending} onClick={() => cancel.mutate(runId)}>
+                {cancel.isPending ? "Cancelling…" : "Cancel run"}
+              </button>
+            )}
+            <button ref={closeRef} className={over ? "btn btn-primary" : "btn"} onClick={onClose}>
+              {over ? "Close" : "Hide"}
+            </button>
+          </div>
         </div>
+        {cancelError && (
+          <p className="error run-cancel-error" role="alert">
+            Could not cancel the run: {cancelError}
+          </p>
+        )}
 
         <ol className="agent-flow" aria-label="Agents in this run">
           {AGENTS.map((a) => {

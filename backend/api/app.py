@@ -416,6 +416,31 @@ def run_detail(run_id: str, user: Principal = Depends(current_user), repo: Repos
     return _run_view(run)
 
 
+@app.post("/api/runs/{run_id}/cancel")
+def cancel_run(run_id: str, user: Principal = Depends(current_user), repo: Repository = Depends(get_repo)) -> Any:
+    """Stops a queued or running run. The run is marked cancelled and its lock freed at once, so
+    Run now works again; the agents stop at their next model or tool call (``agents/cancel.py``)."""
+    run = repo.get_run(user.user_id, run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Run not found")
+    if run.get("status") not in ACTIVE_STATUSES:
+        raise HTTPException(status_code=409, detail="This run has already finished")
+    with log_context(run_id=run_id):
+        repo.update_run(
+            user.user_id,
+            run_id,
+            status="cancelled",
+            cancel_requested=True,
+            finished_at=iso(),
+            error="You cancelled this run.",
+            error_type="cancelled",
+        )
+        Locks(repo).release(user.user_id, "run", run_id)
+        repo.write_log(user.user_id, "trace", "Run cancelled", run_id=run_id)
+        log.info("run cancelled by the user")
+    return _run_view(repo.get_run(user.user_id, run_id) or run)
+
+
 # ----------------------------------------------------------------------------- plans
 
 

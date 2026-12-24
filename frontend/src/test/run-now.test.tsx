@@ -50,6 +50,14 @@ describe("agent states", () => {
     expect(agentStates({ ...base, status: "failed", agent: "trader" }).trader).toBe("failed");
   });
 
+  it("marks where a cancelled run stopped", () => {
+    expect(agentStates({ ...base, status: "cancelled", agent: "researcher" })).toEqual({
+      planner: "done",
+      researcher: "cancelled",
+      trader: "skipped",
+    });
+  });
+
   it("shows every agent done after a good run, and skipped after a skip", () => {
     expect(agentStates({ ...base, status: "succeeded", agent: "trader" }).trader).toBe("done");
     expect(agentStates({ ...base, status: "skipped_market_closed", agent: null }).planner).toBe("skipped");
@@ -106,5 +114,28 @@ describe("Run now", () => {
     expect(cards[0]).toHaveTextContent("Focus: Chip makers");
     await userEvent.click(screen.getByRole("button", { name: "Hide" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("cancels a run that is working", async () => {
+    let cancelled = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/runs" && init?.method === "POST") return jsonResponse({ run_id: "r-1", status: "queued" }, 202);
+      if (url === "/api/runs/r-1/cancel" && init?.method === "POST") {
+        cancelled = true;
+        return jsonResponse({ ...base, status: "cancelled", agent: "trader" });
+      }
+      if (url === "/api/runs/r-1") return jsonResponse(cancelled ? { ...base, status: "cancelled", agent: "trader" } : { ...base, agent: "trader" });
+      if (url.startsWith("/api/activity")) return jsonResponse({ logs: [], active_run: null });
+      return jsonResponse({ models: [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderWithProviders(<RunNowButton />);
+    await userEvent.click(screen.getByRole("button", { name: "Run now" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Cancel run" }));
+    expect(await screen.findByText("Run cancelled")).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem").map((c) => c.getAttribute("data-state"))).toEqual(["done", "done", "cancelled"]);
+    expect(screen.queryByRole("button", { name: "Cancel run" })).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some((c) => String(c[0]) === "/api/runs/r-1/cancel")).toBe(true);
   });
 });

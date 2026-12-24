@@ -187,6 +187,7 @@ const STATUS_LABELS: Record<string, [string, string]> = {
   skipped_locked: ["Skipped, run in progress", ""],
   skipped_limit: ["Skipped, daily limit", "warn"],
   skipped_not_ready: ["Skipped, pick a style first", ""],
+  cancelled: ["Cancelled", "warn"],
 };
 
 function StatusPill({ status }: { status: string }) {

@@ -105,6 +105,7 @@ The API only starts a run; the planner owns it from there and always records a f
 | `GET /api/trades`, `/api/activity`, `/api/strategy` | Recent trades with rationale, the run log (with a color per event type) plus the active run, and the strategy with its version history |
 | `POST /api/runs` | “Run now”: checks onboarding, the run lock, that the market is open (with live prices and `RUN_EVEN_WHEN_MARKET_IS_CLOSED` off; 409 with the next open time otherwise), the hourly limit (6 an hour) and the daily cap, saves a `queued` run, starts the planner Lambda without waiting, and returns 202 with the run ID. A queued or running run with no progress for 20 minutes counts as dead: it no longer blocks Run now, which marks it `failed` (`error_type` `stale`). While a run works, the Planner keeps its `agent` field (`planner`, `researcher`, `trader`) on the agent working now, or the one that failed |
 | `GET /api/runs`, `/api/runs/{id}` | Run history and one run, including the research brief and appraisal |
+| `POST /api/runs/{id}/cancel` | Cancels a queued or running run: marks it `cancelled` (with `cancel_requested`), frees the run lock so Run now works again at once, and writes an Activity line. 409 if the run has already finished. The agents stop at their next model or tool call (see `agents/cancel.py`) |
 | `GET`, `PUT`, `DELETE /api/schedule` | Read, save or remove the user’s schedule, including its own trader and researcher models; a save creates or updates the EventBridge schedule and stores the config on the account. `GET` lists every model with `allowed` and `premium_only` for scheduled runs, plus `is_premium` |
 | `GET`, `PUT /api/settings` | The Run now model choices and the Pushover key (letters and digits, at most 64). `GET` lists every model with `allowed` and `premium_only`, plus `is_premium` |
 | `POST /api/account/reset` | Needs `{"confirm": "RESET"}`, at most 5 a day, and no run in progress; clears the account and the research memory |
@@ -197,6 +198,10 @@ A run is three Lambdas, all built from the same Docker image, that call each oth
 9. Records a chart point, then finishes the run as `succeeded` (and flips the next mode) or `failed`, saving the appraisal, trade count, follow-ups, tokens and duration.
 
 The `finally` block always releases the lock and emits a `FailedRuns` metric on failure. `PlannerDeps` lets tests pass fake invokes and market hours.
+
+Cancelling: before it starts and between steps, the planner checks the run's `cancel_requested` flag; once it is set the run stays `cancelled`, the trader is never invoked if it hasn't been, and the mode doesn't flip.
+
+**`backend/agents/cancel.py`**: `CancelHooks`, the agent hooks the researcher and trader pass to `run_with_servers`. Before every model call and every tool call (a trade included) they read the run record and raise `RunCancelled` if the user cancelled, so the agent stops within one step and the Lambda returns `error_type="cancelled"`. A trade already being saved when the user cancels still completes.
 
 **`backend/agents/researcher.py`**: one research request in, one `ResearchBrief` out (summary, findings tied to sources, sources with dates, and an as-of time). It runs an agent with three MCP servers (web fetch, Tavily search and a memory knowledge graph) and a 170-second limit. The user’s memory file is downloaded from S3 and locked for the whole call (`memory.session`), so two research steps for one user never overlap. Failures come back as `ok=False` with the reason, never as an exception, so the caller decides what to do.
 
