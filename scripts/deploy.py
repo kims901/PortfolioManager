@@ -1,4 +1,6 @@
-"""Deployment helper used by the GitHub Actions workflows. All AWS changes go through CloudFormation.
+"""Deployment helper used by the GitHub Actions workflows. All AWS changes go through CloudFormation,
+except the API keys, which `put-secrets` writes to Parameter Store (CloudFormation cannot create
+SecureString parameters).
 
 Subcommands:
   config                      print settings from config/settings.json as KEY=VALUE lines (for $GITHUB_ENV)
@@ -6,6 +8,8 @@ Subcommands:
   oidc-provider               print the ARN of an existing GitHub OIDC provider, or nothing
   stack NAME TEMPLATE [...]   create or update one stack through a change set
   outputs NAME                print a stack's outputs as JSON
+  put-secrets --path P NAME.. write each NAME from the environment to P/NAME as a SecureString
+                              parameter, or delete P/NAME when the value is empty
 
 Secret parameter values are read from environment variables (never from the command
 line) and are never printed.
@@ -25,7 +29,7 @@ import boto3
 from botocore.exceptions import ClientError
 
 ROOT = Path(__file__).resolve().parents[1]
-PROTECTED_TYPES = {"AWS::DynamoDB::Table", "AWS::S3::Bucket", "AWS::SecretsManager::Secret"}
+PROTECTED_TYPES = {"AWS::DynamoDB::Table", "AWS::S3::Bucket"}
 # Buckets that may be replaced without harm (they hold re-uploadable build output).
 REPLACEABLE_LOGICAL_IDS = {"SiteBucket", "ArtifactBucket"}
 CONFIRMATION = "I understand data will be replaced"
@@ -232,6 +236,30 @@ def oidc_provider() -> str:
     return ""
 
 
+def put_secrets(path: str, names: list[str]) -> int:
+    """Write API keys from the environment to Parameter Store. Never prints a value."""
+    path = path.rstrip("/")
+    if not path.startswith("/"):
+        log("::error::--path must start with /")
+        return 1
+    ssm = boto3.client("ssm")
+    for name in names:
+        value = os.environ.get(name, "").strip()
+        param = f"{path}/{name}"
+        if value:
+            ssm.put_parameter(Name=param, Value=value, Type="SecureString", Overwrite=True, Tier="Standard")
+            log(f"{param}: set")
+        else:
+            try:
+                ssm.delete_parameter(Name=param)
+                log(f"{param}: removed (no value)")
+            except ClientError as e:
+                if e.response.get("Error", {}).get("Code") != "ParameterNotFound":
+                    raise
+                log(f"{param}: not set")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -249,6 +277,9 @@ def main() -> int:
     st.add_argument("--outputs-file", default="")
     out = sub.add_parser("outputs")
     out.add_argument("name")
+    ps = sub.add_parser("put-secrets")
+    ps.add_argument("--path", required=True)
+    ps.add_argument("names", nargs="+", help="environment variable names; values are never on the command line")
     args = parser.parse_args()
 
     if args.cmd == "config":
@@ -275,6 +306,8 @@ def main() -> int:
     if args.cmd == "outputs":
         print(json.dumps(outputs(args.name)))
         return 0
+    if args.cmd == "put-secrets":
+        return put_secrets(args.path, args.names)
     return deploy_stack(args)
 
 

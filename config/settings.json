@@ -10,6 +10,7 @@
   "CLERK_AUDIENCE": "portfolio-manager-api",
   "ENABLE_WAF": true,
   "WAF_RATE_LIMIT": 1000,
+  "USE_CLOUDFRONT_FREE_PLAN": true,
   "AGENT_RESERVED_CONCURRENCY": 0,
   "LOG_RETENTION_DAYS": 30,
   "ALARM_EMAIL": "",

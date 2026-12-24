@@ -29,7 +29,7 @@ def _free_port() -> int:
 
 
 def _prepare_env(port: int) -> None:
-    for key in ("OPENAI_API_KEY", "TAVILY_API_KEY", "MASSIVE_API_KEY", "PUSHOVER_TOKEN", "SECRET_ARNS"):
+    for key in ("OPENAI_API_KEY", "TAVILY_API_KEY", "MASSIVE_API_KEY", "PUSHOVER_TOKEN", "SECRET_NAMES"):
         os.environ.pop(key, None)
     os.environ.update(
         {

@@ -3,7 +3,9 @@ Description: >-
   Portfolio Manager frontend: a private S3 bucket served by CloudFront with Origin
   Access Control. /api/* goes to API Gateway with caching off; React routes are
   handled by a CloudFront Function, so API errors are never replaced with HTML.
-  Optional AWS WAF rate limiting and optional custom domain.
+  Optional AWS WAF rate limiting and optional custom domain. With WAF on, the
+  distribution can be subscribed to CloudFront's free flat-rate plan, which
+  includes the WAF charges.
 
 Parameters:
   ApiDomain:
@@ -18,6 +20,14 @@ Parameters:
     Default: 1000
     MinValue: 10
     Description: Requests per IP address in any 5-minute window before AWS WAF blocks that address.
+  UseCloudFrontFreePlan:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: >-
+      Subscribe the distribution to CloudFront's free flat-rate plan (1M requests and
+      100 GB a month, WAF included, no overage charges). Needs EnableWaf. The plan
+      allows no WAF rule groups, so the AWS IP reputation rule is left out while it is on.
   DomainName:
     Type: String
     Default: ""
@@ -37,6 +47,7 @@ Parameters:
 
 Conditions:
   UseWaf: !Equals [!Ref EnableWaf, "true"]
+  UseFreePlan: !And [!Condition UseWaf, !Equals [!Ref UseCloudFrontFreePlan, "true"]]
   HasDomain: !Not [!Equals [!Ref DomainName, ""]]
   HasZone: !And [!Condition HasDomain, !Not [!Equals [!Ref HostedZoneId, ""]]]
   CreateCertificate: !And [!Condition HasZone, !Equals [!Ref CertificateArn, ""]]
@@ -140,18 +151,22 @@ Resources:
             SampledRequestsEnabled: true
             CloudWatchMetricsEnabled: true
             MetricName: rate-limit-per-ip
-        - Name: aws-ip-reputation
-          Priority: 1
-          OverrideAction:
-            None: {}
-          Statement:
-            ManagedRuleGroupStatement:
-              VendorName: AWS
-              Name: AWSManagedRulesAmazonIpReputationList
-          VisibilityConfig:
-            SampledRequestsEnabled: true
-            CloudWatchMetricsEnabled: true
-            MetricName: aws-ip-reputation
+        # A managed rule group; flat-rate plans do not allow rule groups.
+        - !If
+          - UseFreePlan
+          - !Ref AWS::NoValue
+          - Name: aws-ip-reputation
+            Priority: 1
+            OverrideAction:
+              None: {}
+            Statement:
+              ManagedRuleGroupStatement:
+                VendorName: AWS
+                Name: AWSManagedRulesAmazonIpReputationList
+            VisibilityConfig:
+              SampledRequestsEnabled: true
+              CloudWatchMetricsEnabled: true
+              MetricName: aws-ip-reputation
 
   Certificate:
     Type: AWS::CertificateManager::Certificate
@@ -214,6 +229,20 @@ Resources:
             OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # Managed-AllViewerExceptHostHeader
             ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03
 
+  # CloudFront's free flat-rate plan: a fixed $0 a month for 1M requests and 100 GB,
+  # with the web ACL above included, so there is no separate WAF bill. The plan
+  # cannot be changed to a paid tier through a stack update.
+  FreePlan:
+    Type: AWS::PricingPlanManager::Subscription
+    Condition: UseFreePlan
+    Properties:
+      PlanFamily: CloudFront
+      PlanTier: FREE
+      UsageLevel: DEFAULT
+      ResourceArns:
+        - !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+        - !GetAtt WebAcl.Arn
+
   DnsRecord:
     Type: AWS::Route53::RecordSet
     Condition: HasZone
@@ -234,3 +263,5 @@ Outputs:
     Value: !Ref Distribution
   SiteBucketName:
     Value: !Ref SiteBucket
+  CloudFrontPlan:
+    Value: !If [UseFreePlan, "free flat-rate plan", "pay as you go"]

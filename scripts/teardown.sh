@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Manual teardown. Never run by a workflow. Deletes the frontend, backend and
-# foundation stacks, and the data stack. Tables and the memory bucket are RETAINED
+# foundation stacks, the data stack and the API keys in Parameter Store
+# (/<prefix>/secrets/*, written by the deploy). Tables and the memory bucket are RETAINED
 # (they keep your users' data) unless you also pass --delete-data.
 #
 #   ./scripts/teardown.sh                # keep data
@@ -55,6 +56,11 @@ if [[ -n "$GROUP" && "$GROUP" != "None" ]]; then
   done
 fi
 delete_stack "${PREFIX}-backend"
+
+# The API keys are written by the deploy, not CloudFormation: remove them too.
+for p in $(aws ssm get-parameters-by-path --region "$REGION" --path "/${PREFIX}/secrets" --query 'Parameters[].Name' --output text); do
+  aws ssm delete-parameter --region "$REGION" --name "$p" && echo "Deleted parameter $p"
+done
 
 if [[ "$DELETE_DATA" == "true" ]]; then
   MEMORY="$(output "${PREFIX}-data" MemoryBucketName)"

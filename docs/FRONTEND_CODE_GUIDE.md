@@ -177,7 +177,7 @@ The tests run in Vitest with jsdom (a simulated browser), using Testing Library 
 
 **`src/test/routes.test.tsx`**: mocks `@clerk/react` with a fake `useAuth` whose `isSignedIn` each test flips, and replaces the global `fetch` with a function that answers each `/api/...` path with canned data. It checks the four guard paths (signed out to `/login`, landing for signed-out users, signed in from `/login` to `/home`, a new user sees the style picker) and that the dashboard shows the value, P/L, model, strategy, appraisal, trade rationale and heatmap, and that every request carried `Authorization: Bearer token-123`.
 
-**`src/test/schedule.test.tsx`**: tests `ScheduleForm` on its own: the default save (every hour, New York time), rejecting a 10-minute interval, saving a paused advanced cron, and `validateSchedule` catching a cron with the wrong number of fields or without a `?`.
+**`src/test/schedule.test.tsx`**: tests `ScheduleForm` on its own: the default save (once a day at 9:45 on weekdays, New York time), the fallback to the first preset, rejecting a 10-minute interval, saving a paused advanced cron, and `validateSchedule` catching a cron with the wrong number of fields or without a `?`.
 
 **`src/test/settings.test.tsx`**: checks that changing each model dropdown sends its own `PUT /api/settings` body, and that both dropdowns are disabled when the backend allows only one model.
 

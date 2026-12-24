@@ -9,14 +9,28 @@ const presets: Preset[] = [
   { id: "every_15", label: "Every 15 minutes", kind: "interval", minutes: 15 },
   { id: "every_60", label: "Every hour", kind: "interval", minutes: 60 },
   { id: "market_hourly", label: "Hourly on weekdays", kind: "cron", cron: "0 10-15 ? * MON-FRI *" },
+  { id: "daily_open", label: "Once a day at 9:45 on weekdays", kind: "cron", cron: "45 9 ? * MON-FRI *" },
 ];
 
 describe("schedule form", () => {
-  it("defaults to every hour in New York time and saves", async () => {
+  it("defaults to once a day in New York time and saves", async () => {
     const onSave = vi.fn();
     renderWithProviders(<ScheduleForm initial={null} presets={presets} defaultMinutes={60} onSave={onSave} />);
     await userEvent.click(screen.getByRole("button", { name: "Save schedule" }));
-    expect(onSave).toHaveBeenCalledWith({ enabled: true, kind: "interval", minutes: 60, cron: null, timezone: "America/New_York" });
+    expect(onSave).toHaveBeenCalledWith({
+      enabled: true,
+      kind: "cron",
+      minutes: null,
+      cron: "45 9 ? * MON-FRI *",
+      timezone: "America/New_York",
+    });
+  });
+
+  it("falls back to the first preset when the daily one is missing", async () => {
+    const onSave = vi.fn();
+    renderWithProviders(<ScheduleForm initial={null} presets={presets.slice(1, 2)} defaultMinutes={60} onSave={onSave} />);
+    await userEvent.click(screen.getByRole("button", { name: "Save schedule" }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ kind: "interval", minutes: 60 }));
   });
 
   it("rejects intervals under 15 minutes", async () => {

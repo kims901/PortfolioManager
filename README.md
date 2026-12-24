@@ -113,7 +113,8 @@ Add these under **Settings > Secrets and variables > Actions > Secrets**:
 | `MASSIVE_API_KEY`, `PUSHOVER_TOKEN` | Optional |
 | `DEEPSEEK_API_KEY`, `GOOGLE_API_KEY`, `GROK_API_KEY`, `OPENROUTER_API_KEY` | Optional |
 
-Changing a secret and re-running the deploy updates it in AWS Secrets Manager.
+Changing a secret and re-running the deploy updates it in AWS Systems Manager Parameter Store
+(SecureString parameters under `/portfolio-manager/secrets/`).
 
 ## First deployment
 
@@ -140,21 +141,21 @@ an earlier commit.
 
 ## Estimated monthly cost
 
-For one or a few users with the default hourly schedule during market hours (about 150 runs a
-month) on `gpt-5.4-mini`:
+For one or a few users on `gpt-5.4-mini`. New schedules default to once a day at 9:45 on
+weekdays (about 21 runs a month); hourly runs during market hours are about 150.
 
 | Item | Estimate |
 |---|---|
-| AWS WAF (web ACL and two rules), optional | about $7 |
-| Secrets Manager (5 secrets) | about $2 |
-| Lambda, API Gateway, DynamoDB, S3, CloudFront, Scheduler, SQS | $0 to $5 (mostly within free tiers) |
-| ECR image storage, CloudWatch logs and alarms | $1 to $4 |
-| **AWS total** | **about $10 to $18** |
-| OpenAI `gpt-5.4-mini` (about 170k input and 8k output tokens per run) | about $0.15 per run, so about $25 for 150 runs; about $110 for hourly runs around the clock |
-| Tavily | free tier covers about 150 runs; paid plans otherwise |
+| CloudFront and AWS WAF, on CloudFront's free flat-rate plan (`USE_CLOUDFRONT_FREE_PLAN`) | $0 (about $7 without the plan) |
+| API keys in Parameter Store (standard SecureString parameters) | $0 |
+| Lambda, API Gateway, DynamoDB, S3, Scheduler, SQS | $0 to $5 (mostly within free tiers) |
+| ECR image storage (last 5 images), CloudWatch logs and alarms | $1 to $3 |
+| **AWS total** | **about $1 to $8** |
+| OpenAI `gpt-5.4-mini` (at most 20 agent turns and 1 follow-up research per run) | roughly $0.10 to $0.15 per run: about $3 a month once a day, about $20 hourly in market hours |
+| Tavily | free tier (1,000 credits a month) covers daily runs; paid plans otherwise |
 
-Model prices were taken from OpenAI's model page in December 2026; check current pricing.
-Set `ENABLE_WAF` to `false` to save about $7. Set `MONTHLY_BUDGET_USD` and `ALARM_EMAIL` for a
+Model prices were taken from OpenAI's model page in December 2026; check current pricing. Each
+run in the app shows its real token count. Set `MONTHLY_BUDGET_USD` and `ALARM_EMAIL` for a
 budget alert, and `DAILY_RUN_CAP` to bound model spend per user.
 
 ## Troubleshooting
@@ -163,7 +164,7 @@ budget alert, and `DAILY_RUN_CAP` to bound model spend per user.
 |---|---|
 | Deploy fails at "Check required secrets" | The error names each missing secret |
 | A stack fails | The log lists each failed resource and its reason. A stack whose very first creation failed is deleted and recreated on the next run automatically |
-| "This change would replace or delete stored data" | The deploy stopped to protect a table, the memory bucket or a secret. Change the template so it updates in place, or run the deploy by hand with the confirmation text if you really mean it |
+| "This change would replace or delete stored data" | The deploy stopped to protect a table or the memory bucket. Change the template so it updates in place, or run the deploy by hand with the confirmation text if you really mean it |
 | Lambda reports image or architecture errors | `LambdaArchitecture` in `infra/backend.yaml` decides the image platform; both must match |
 | "ReservedConcurrentExecutions" errors | Leave `AGENT_RESERVED_CONCURRENCY` at 0 on new AWS accounts |
 | Sign-in works but every API call returns 401 | The Clerk JWT template exists (the deploy creates it; locally, run the command under **Set up Clerk once**), the site URL is in the API's allowed origins (the deploy sets it), and the frontend was built with the same Clerk instance as `CLERK_SECRET_KEY` |

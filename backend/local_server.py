@@ -43,7 +43,7 @@ def _prepare() -> None:
             "SCHEDULER_ROLE_ARN": "arn:aws:iam::000000000000:role/local-scheduler",
         }
     )
-    os.environ.pop("SECRET_ARNS", None)
+    os.environ.pop("SECRET_NAMES", None)
     if pk:
         os.environ.setdefault("CLERK_ISSUER", issuer_from_publishable_key(pk))
     os.environ.setdefault("CLERK_AUTHORIZED_PARTIES", "http://localhost:5173,http://127.0.0.1:5173")
