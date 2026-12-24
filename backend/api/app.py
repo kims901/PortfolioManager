@@ -381,7 +381,27 @@ def _market_closed_detail() -> str:
     return text
 
 
-def _run_view(run: dict[str, Any]) -> dict[str, Any]:
+# Failed runs keep their technical error in the run record and the logs; users see only this.
+FAILED_STATUSES = frozenset({"failed", "research_failed"})
+USER_SAFE_ERROR_TYPES = frozenset({"stale", "cancelled"})
+
+
+def support_message(settings: Settings) -> str:
+    phone = settings.support_phone
+    if phone:
+        return f"Something went wrong with this run. Please call support at {phone}."
+    return "Something went wrong with this run. Please contact support."
+
+
+def _user_error(run: dict[str, Any], settings: Settings) -> str | None:
+    """The error a user may see: internal details (AWS, Bedrock, tools) are replaced by a support message."""
+    error = run.get("error")
+    if run.get("status") in FAILED_STATUSES and run.get("error_type") not in USER_SAFE_ERROR_TYPES:
+        return support_message(settings)
+    return str(error) if error is not None else None
+
+
+def _run_view(run: dict[str, Any], settings: Settings) -> dict[str, Any]:
     keys = (
         "run_id",
         "status",
@@ -408,6 +428,7 @@ def _run_view(run: dict[str, Any]) -> dict[str, Any]:
         value = out[k]
         out[k] = int(str(value)) if value is not None else None
     out["duration_s"] = _num(out["duration_s"])
+    out["error"] = _user_error(run, settings)
     return out
 
 
@@ -416,16 +437,22 @@ def runs(
     limit: int = Query(default=20, ge=1, le=100),
     user: Principal = Depends(current_user),
     repo: Repository = Depends(get_repo),
+    settings: Settings = Depends(get_app_settings),
 ) -> list[dict[str, Any]]:
-    return [_run_view(r) for r in repo.list_runs(user.user_id, limit)]
+    return [_run_view(r, settings) for r in repo.list_runs(user.user_id, limit)]
 
 
 @app.get("/api/runs/{run_id}")
-def run_detail(run_id: str, user: Principal = Depends(current_user), repo: Repository = Depends(get_repo)) -> Any:
+def run_detail(
+    run_id: str,
+    user: Principal = Depends(current_user),
+    repo: Repository = Depends(get_repo),
+    settings: Settings = Depends(get_app_settings),
+) -> Any:
     run = repo.get_run(user.user_id, run_id)
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")
-    return _run_view(run)
+    return _run_view(run, settings)
 
 
 @app.get("/api/runs/{run_id}/events")
@@ -452,7 +479,12 @@ def run_events(run_id: str, user: Principal = Depends(current_user), repo: Repos
 
 
 @app.post("/api/runs/{run_id}/cancel")
-def cancel_run(run_id: str, user: Principal = Depends(current_user), repo: Repository = Depends(get_repo)) -> Any:
+def cancel_run(
+    run_id: str,
+    user: Principal = Depends(current_user),
+    repo: Repository = Depends(get_repo),
+    settings: Settings = Depends(get_app_settings),
+) -> Any:
     """Stops a queued or running run. The run is marked cancelled and its lock freed at once, so
     Run now works again; the agents stop at their next model or tool call (``agents/cancel.py``)."""
     run = repo.get_run(user.user_id, run_id)
@@ -473,7 +505,7 @@ def cancel_run(run_id: str, user: Principal = Depends(current_user), repo: Repos
         Locks(repo).release(user.user_id, "run", run_id)
         repo.write_log(user.user_id, "trace", "Run cancelled", run_id=run_id)
         log.info("run cancelled by the user")
-    return _run_view(repo.get_run(user.user_id, run_id) or run)
+    return _run_view(repo.get_run(user.user_id, run_id) or run, settings)
 
 
 # ----------------------------------------------------------------------------- plans

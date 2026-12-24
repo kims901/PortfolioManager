@@ -138,6 +138,7 @@ class Settings:
     planner_function: str = "planner"
     researcher_function: str = "researcher"
     trader_function: str = "trader"
+    support_phone: str = ""  # shown to users when a run fails; empty shows "contact support" without a number
 
 
 def allowed_models(settings: Settings, *, premium: bool = False, scheduled: bool = False) -> list[str]:
@@ -207,4 +208,5 @@ def get_settings() -> Settings:
         planner_function=os.getenv("PLANNER_FUNCTION", "planner"),
         researcher_function=os.getenv("RESEARCHER_FUNCTION", "researcher"),
         trader_function=os.getenv("TRADER_FUNCTION", "trader"),
+        support_phone=os.getenv("SUPPORT_PHONE", "").strip(),
     )

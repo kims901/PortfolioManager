@@ -79,6 +79,12 @@ minimum permissions (`contents: read`, plus `id-token: write` only for the deplo
 
 Keep `STACK_PREFIX` as `portfolio-manager`: the deploy role's permissions are scoped to it.
 
+**Support phone number.** When a run fails, users see "Something went wrong with this run. Please
+call support at …" instead of the technical error, which stays in the run record and the logs.
+The number is not in this public repository: set the repository variable `SUPPORT_PHONE`
+(Settings, Secrets and variables, Actions, Variables) and run the deploy, or put
+`SUPPORT_PHONE=` in `.env` locally. Without it, users see "Please contact support."
+
 ## Amazon Bedrock
 
 The Planner, Researcher and Trader call their models on Amazon Bedrock with the Converse API

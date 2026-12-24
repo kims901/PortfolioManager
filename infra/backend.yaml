@@ -71,6 +71,10 @@ Parameters:
     Type: String
     Default: ""
     Description: Optional email address for alarm and budget notifications.
+  SupportPhone:
+    Type: String
+    Default: ""
+    Description: Optional support phone number shown to users when a run fails (from the SUPPORT_PHONE repository variable).
   MonthlyBudgetUsd:
     Type: Number
     Default: 0
@@ -484,6 +488,7 @@ Resources:
           DAILY_RUN_CAP: !Ref DailyRunCap
           API_REQUESTS_PER_MINUTE: !Ref ApiRequestsPerMinute
           SCHEDULE_GROUP: !Ref UserScheduleGroup
+          SUPPORT_PHONE: !Ref SupportPhone
           RESEARCHER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-researcher"
           TRADER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-trader"
           PLANNER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-planner"
