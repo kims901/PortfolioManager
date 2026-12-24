@@ -51,7 +51,7 @@ from backend.shared.market_hours import is_market_open, next_open
 from backend.shared.memory_store import MemoryStore
 from backend.shared.money import iso, money
 from backend.shared.observability import emit_metric, log_context, new_span_id, setup_logging
-from backend.shared.plans import is_premium, principal_email_hash
+from backend.shared.plans import is_premium
 from backend.shared.schedules import PRESETS, ScheduleConfig, ScheduleManager
 from backend.shared.styles import STYLES, style_list
 
@@ -308,7 +308,6 @@ def run_now(
     limiter.check(user.user_id, "run_now")
     if limiter.runs_today(user.user_id) >= settings.daily_run_cap:
         raise LimitExceeded(f"Daily limit of {settings.daily_run_cap} agent runs reached.", retry_after=3600)
-    _remember_email(repo, user, account)
     run_id = new_id("r-")
     repo.put_run(user.user_id, run_id, status="queued", trigger="run_now", queued_at=iso())
     payload = {"user_id": user.user_id, "trigger": "run_now", "run_id": run_id}
@@ -369,14 +368,6 @@ def run_detail(run_id: str, user: Principal = Depends(current_user), repo: Repos
 
 
 # ----------------------------------------------------------------------------- plans
-
-
-def _remember_email(repo: Repository, user: Principal, account: dict[str, Any]) -> None:
-    """Save the hash of the user's verified email, so the Planner can tell premium users apart
-    on scheduled runs. Only on actions that save or start something (reads never write)."""
-    h = principal_email_hash(user)
-    if h and account.get("email_hash") != h:
-        repo.update_settings(user.user_id, email_hash=h)
 
 
 def _model_choices(settings: Settings, premium: bool, scheduled: bool) -> list[dict[str, Any]]:
@@ -446,12 +437,11 @@ def put_schedule(
     settings: Settings = Depends(get_app_settings),
 ) -> dict[str, Any]:
     limiter.check(user.user_id, "schedule_change")
-    account = repo.get_account(user.user_id)
+    repo.get_account(user.user_id)
     premium = is_premium(user)
     for chosen in (body.trader_model, body.researcher_model):
         if chosen is not None:
             _check_model(settings, chosen, premium, scheduled=True)
-    _remember_email(repo, user, account)
     body.updated_at = iso()
     schedules.upsert(user.user_id, body)
     repo.update_settings(user.user_id, schedule=body.model_dump())
@@ -519,11 +509,6 @@ def put_user_settings(
         if chosen is not None:
             _check_model(settings, chosen, premium, scheduled=False)
             fields[role] = chosen
-    if fields:
-        account = repo.get_account(user.user_id)
-        h = principal_email_hash(user)
-        if h and account.get("email_hash") != h:
-            fields["email_hash"] = h
     if body.pushover_user_key is not None:
         fields["pushover_user_key"] = body.pushover_user_key
     if fields:

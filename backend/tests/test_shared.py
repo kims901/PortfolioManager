@@ -387,29 +387,46 @@ def test_secrets_come_from_the_environment_locally(monkeypatch):
         config.get_settings.cache_clear()
 
 
-def test_premium_list_is_read_from_parameter_store_and_changes_without_a_restart(aws, monkeypatch):
-    from backend.shared import config, plans
+def test_clerk_public_metadata_sets_premium_and_errors_mean_standard():
+    from backend.shared import plans
 
-    ssm = boto3.client("ssm", region_name="us-east-1")
-    name = "/pm-test/secrets/PREMIUM_USER_EMAILS"
-    ssm.put_parameter(Name=name, Value="boss@example.com", Type="SecureString")
-    monkeypatch.setenv("SECRETS_PATH", "/pm-test/secrets")
-    monkeypatch.setenv("PREMIUM_USER_EMAILS", "from-env@example.com")  # ignored in AWS
-    config.get_settings.cache_clear()
-    plans.reset_cache()
-    clock = [1000.0]
-    monkeypatch.setattr(plans.time, "monotonic", lambda: clock[0])
-    try:
-        hashed = {"email_hash": plans.email_hash("New@Example.com")}
-        assert plans.is_premium(account={"email_hash": plans.email_hash("boss@example.com")})
-        assert not plans.is_premium(account=hashed)
-        ssm.put_parameter(Name=name, Value="boss@example.com, new@example.com", Type="SecureString", Overwrite=True)
-        assert not plans.is_premium(account=hashed)  # still cached
-        clock[0] += plans.PREMIUM_CACHE_SECONDS + 1
-        assert plans.is_premium(account=hashed)  # picked up with no restart
-        ssm.delete_parameter(Name=name)
-        clock[0] += plans.PREMIUM_CACHE_SECONDS + 1
-        assert not plans.is_premium(account=hashed)  # no parameter: nobody is premium
-    finally:
-        config.get_settings.cache_clear()
-        plans.reset_cache()
+    def user(uid, meta):
+        return httpx.Response(200, json={"id": uid, "public_metadata": meta})
+
+    clerk = ClerkClient(
+        secret_key="sk_test_x",
+        http=_FakeClerkHttp(
+            {
+                "user_a": user("user_a", {"premium": True}),
+                "user_b": user("user_b", {"premium": "true"}),
+                "user_c": user("user_c", {}),
+                "user_d": user("user_d", {"premium": "yes"}),
+                "user_e": user("someone_else", {"premium": True}),
+                "user_f": httpx.Response(500),
+                "user_g": httpx.ConnectError("x"),
+            }
+        ),
+    )
+    assert clerk.premium("user_a") is True and clerk.premium("user_b") is True
+    assert clerk.premium("user_c") is False and clerk.premium("user_d") is False
+    for u in ("user_e", "user_f", "user_g"):
+        assert clerk.premium(u) is None
+    assert ClerkClient(secret_key="").premium("user_a") is None
+    # A run treats "Clerk can't say" as standard.
+    assert plans.premium_for_run("user_a", clerk) is True
+    assert plans.premium_for_run("user_f", clerk) is False
+
+
+def test_jwt_template_carries_the_premium_claim():
+    sent = {}
+
+    class Http:
+        def get(self, url, headers):  # noqa: ARG002
+            return httpx.Response(200, json={"data": [{"id": "t1", "name": "pm"}]}, request=httpx.Request("GET", url))
+
+        def patch(self, url, headers, json):  # noqa: ARG002
+            sent.update(json)
+            return httpx.Response(200, json={}, request=httpx.Request("PATCH", url))
+
+    assert ClerkClient(secret_key="sk_test_x", http=Http()).upsert_jwt_template("pm", "aud-x") == "updated"
+    assert sent["claims"] == {"aud": "aud-x", "premium": "{{user.public_metadata.premium || false}}"}

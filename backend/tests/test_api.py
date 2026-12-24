@@ -264,21 +264,15 @@ def test_model_choice_only_when_many_models_enabled(client):
 
 @pytest.fixture
 def many_models(monkeypatch):
-    """USE_MANY_MODELS on, and one premium email on the list."""
-    from backend.shared import plans
-
+    """USE_MANY_MODELS on."""
     monkeypatch.setenv("USE_MANY_MODELS", "true")
-    monkeypatch.setenv("PREMIUM_USER_EMAILS", " Boss@Example.com , other@example.com")
     get_settings.cache_clear()
-    plans.reset_cache()
     yield
     monkeypatch.delenv("USE_MANY_MODELS")
-    monkeypatch.delenv("PREMIUM_USER_EMAILS")
     get_settings.cache_clear()
-    plans.reset_cache()
 
 
-PREMIUM = {"email": "boss@example.com", "email_verified": True}
+PREMIUM = {"premium": True}  # the claim the Clerk JWT template copies from public metadata
 
 
 def test_trader_and_researcher_models_are_set_separately(client, repo, many_models):
@@ -300,7 +294,7 @@ def test_trader_and_researcher_models_are_set_separately(client, repo, many_mode
     assert user_models({"trader_model": "gpt-5.4-mini"}, get_settings())[0] == "openai.gpt-6-luna"
 
 
-def test_premium_only_models_need_a_verified_premium_email(client, repo, many_models):
+def test_premium_only_models_need_the_premium_claim(client, repo, many_models):
     onboard(client)
     gpt55 = {"trader_model": "openai.gpt-5.5"}
     s = client.get("/api/settings", headers=auth()).json()
@@ -308,17 +302,13 @@ def test_premium_only_models_need_a_verified_premium_email(client, repo, many_mo
     locked = {m["id"] for m in s["models"] if not m["allowed"]}
     assert locked == {"amazon.nova-pro", "openai.gpt-5.5"}
     assert client.put("/api/settings", json=gpt55, headers=auth()).status_code == 403
-    # On the list but not verified, or verified but not on the list: still standard.
-    unverified = {"email": "boss@example.com", "email_verified": False}
-    assert client.put("/api/settings", json=gpt55, headers=auth(**unverified)).status_code == 403
-    stranger = {"email": "someone@example.com", "email_verified": True}
-    assert client.put("/api/settings", json=gpt55, headers=auth(**stranger)).status_code == 403
+    # Only a real true counts; Clerk renders a missing flag as false.
+    for claim in (False, "false", None, "yes"):
+        assert client.put("/api/settings", json=gpt55, headers=auth(premium=claim)).status_code == 403, claim
 
     assert client.get("/api/settings", headers=auth(**PREMIUM)).json()["is_premium"] is True
-    assert client.put("/api/settings", json=gpt55, headers=auth(**PREMIUM)).status_code == 200
-    account = repo.get_account("user_alice")
-    assert account["trader_model"] == "openai.gpt-5.5"
-    assert "boss" not in str(account) and len(account["email_hash"]) == 64  # a hash, never the address
+    assert client.put("/api/settings", json=gpt55, headers=auth(premium="true")).status_code == 200
+    assert repo.get_account("user_alice")["trader_model"] == "openai.gpt-5.5"
 
 
 def test_standard_schedules_use_only_the_four_lowest_cost_models(client, repo, many_models):
@@ -346,23 +336,18 @@ def test_standard_schedules_use_only_the_four_lowest_cost_models(client, repo, m
 
 def test_run_models_follow_premium_and_the_kind_of_run(many_models):
     from backend.shared.config import user_models
-    from backend.shared.plans import email_hash, is_premium
 
     account = {
         "trader_model": "openai.gpt-5.5",
         "researcher_model": "deepseek.v3.2",
         "schedule": {"trader_model": "amazon.nova-pro", "researcher_model": "openai.gpt-oss-120b"},
-        "email_hash": email_hash("boss@example.com"),
     }
     settings = get_settings()
-    assert is_premium(account=account) is True
     assert user_models(account, settings, premium=True) == ("openai.gpt-5.5", "deepseek.v3.2")
     assert user_models(account, settings, premium=True, scheduled=True) == ("amazon.nova-pro", "openai.gpt-oss-120b")
-    # Taken off the premium list: premium-only and non-schedule models fall back to the default.
-    standard = {**account, "email_hash": email_hash("ex-boss@example.com")}
-    assert is_premium(account=standard) is False
-    assert user_models(standard, settings) == ("openai.gpt-6-luna", "deepseek.v3.2")
-    assert user_models(standard, settings, scheduled=True) == ("openai.gpt-6-luna", "openai.gpt-oss-120b")
+    # No longer premium: premium-only and non-schedule models fall back to the default.
+    assert user_models(account, settings) == ("openai.gpt-6-luna", "deepseek.v3.2")
+    assert user_models(account, settings, scheduled=True) == ("openai.gpt-6-luna", "openai.gpt-oss-120b")
 
 
 def test_reset_needs_confirmation_and_clears_everything(client, repo, prices):

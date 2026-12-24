@@ -56,8 +56,8 @@ cd frontend && npm run dev                      # site on :5173, proxies /api to
   variables in `styles.css` for both themes.
 - Tests mock AWS (moto), Clerk, LLMs (`agents.testing.ScriptedModel`, or a stub Bedrock client) and prices.
 - Premium: `PREMIUM_ONLY_MODELS` and `STANDARD_SCHEDULE_MODELS` (`shared/config.py`) decide who may pick
-  which model; `shared/plans.py` reads `PREMIUM_USER_EMAILS` from Parameter Store at request time
-  (60 s cache), never from git.
+  which model; premium is `{"premium": true}` in the user's Clerk public metadata (`shared/plans.py`):
+  the API reads the token's `premium` claim, the Planner asks Clerk's API per run.
 - Models: add or change one in `MODEL_OPTIONS` (`shared/config.py`) and keep the
   `BedrockModels` IAM statement in `infra/backend.yaml` matching its Bedrock ID.
 

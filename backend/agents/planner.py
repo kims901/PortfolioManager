@@ -43,7 +43,7 @@ from backend.shared.models import (
 )
 from backend.shared.money import iso
 from backend.shared.observability import current_span_id, emit_metric, log_context, setup_logging, span, user_ref
-from backend.shared.plans import is_premium
+from backend.shared.plans import premium_for_run
 from backend.shared.portfolio import facts_text, performance_facts, portfolio_value
 
 log = setup_logging()
@@ -58,6 +58,7 @@ class PlannerDeps:
     settings: Settings
     invoke: Callable[..., dict[str, Any]] = invoke_sync
     market_open: Callable[[bool], bool] = is_market_open
+    premium: Callable[[str], bool] = premium_for_run
     started: float = field(default_factory=time.time)
 
 
@@ -149,9 +150,9 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
     status = "failed"
     stage = "setup"  # which step was running, for the error message and logs
     mode: Mode = "rebalance" if account.get("next_mode") == "rebalance" else "trade"
-    # Scheduled runs use the schedule's models; premium comes from the saved email hash.
+    # Scheduled runs use the schedule's models. Premium comes from Clerk (no session token here).
     model, researcher_model = user_models(
-        account, settings, premium=is_premium(account=account), scheduled=event.trigger == "schedule"
+        account, settings, premium=deps.premium(user_id), scheduled=event.trigger == "schedule"
     )
     t0 = time.time()
     tokens = 0

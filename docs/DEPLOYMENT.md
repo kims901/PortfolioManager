@@ -111,26 +111,18 @@ The default model, for new users and the Planner, is OpenAI GPT-6 Luna. Who may 
 Settings holds the Run now models and the Schedule page holds the scheduled-run models. The API
 rejects a model the user may not pick (403), the dropdowns show it disabled, and the Planner
 falls back to the default if a saved choice is no longer allowed (for example after someone is
-taken off the premium list). The lists are `PREMIUM_ONLY_MODELS` and `STANDARD_SCHEDULE_MODELS`
+no longer premium). The lists are `PREMIUM_ONLY_MODELS` and `STANDARD_SCHEDULE_MODELS`
 in `backend/shared/config.py`.
 
-Premium users are the comma-separated emails in the Parameter Store parameter
-`/portfolio-manager/secrets/PREMIUM_USER_EMAILS` (SecureString; `PREMIUM_USER_EMAILS` in `.env`
-locally), so the addresses never go into this public repository. The API and Planner read it
-when needed and cache it for 60 seconds, so a change takes effect within a minute, with no
-deploy or restart. To set or change the list (this replaces the whole value):
-
-```bash
-aws ssm put-parameter --name /portfolio-manager/secrets/PREMIUM_USER_EMAILS \
-  --type SecureString --overwrite --value "you@example.com,someone@example.com"
-```
-
-Or edit the parameter in the Systems Manager console under Parameter Store. The deploy creates
-it once from an optional `PREMIUM_USER_EMAILS` GitHub secret and never changes it after that.
-With no parameter, nobody is premium. A user counts as premium when the verified email in their
-Clerk token is on the list; the Clerk JWT template carries `email` and `email_verified` for
-this (`scripts/configure_clerk.py` sets them, so run it again locally after this change). The
-API saves only a SHA-256 hash of the email on the account, so scheduled runs can be checked too.
+Premium users are marked in Clerk: in the Clerk dashboard, open **Users**, pick the user, and
+under **Metadata**, set **Public** metadata to `{"premium": true}` (remove it, or set `false`, to
+take premium away). Users can't change their own public metadata. Signed-in requests read the
+flag from the session token's `premium` claim, which the app's JWT template carries
+(`scripts/configure_clerk.py` sets it; the deploy runs that script, and locally you run it again
+once after this change). Tokens last 60 seconds, so a change applies within about a minute, with
+no deploy, restart or new sign-in. Runs have no session token, so the Planner asks Clerk's API
+once per run (its role can read `CLERK_SECRET_KEY` for this); if Clerk can't be reached, the run
+goes ahead as a standard user.
 
 **One-time steps in the AWS account**
 

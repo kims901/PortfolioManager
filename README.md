@@ -115,7 +115,6 @@ Add these under **Settings > Secrets and variables > Actions > Secrets**:
 | `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | Yes (use your Clerk **production** instance keys for a public site) |
 | `TAVILY_API_KEY` | Yes |
 | `MASSIVE_API_KEY`, `PUSHOVER_TOKEN`, `OPENAI_API_KEY` (traces only) | Optional |
-| `PREMIUM_USER_EMAILS` | Optional: comma-separated emails of premium users, used only to create the Parameter Store list on the first deploy. After that, edit the list in Parameter Store (see "Models and premium users" in docs/DEPLOYMENT.md) |
 
 The models need no key: the Lambda roles call Amazon Bedrock with IAM permissions from
 `infra/backend.yaml`.

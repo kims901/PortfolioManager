@@ -180,14 +180,10 @@ jobs:
           CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
           MASSIVE_API_KEY: ${{ secrets.MASSIVE_API_KEY }}
           PUSHOVER_TOKEN: ${{ secrets.PUSHOVER_TOKEN }}
-          PREMIUM_USER_EMAILS: ${{ secrets.PREMIUM_USER_EMAILS }}
         # SecureString parameters under /<STACK_PREFIX>/secrets; an empty secret removes its parameter.
         run: |
           uv run python scripts/deploy.py put-secrets --path "/${STACK_PREFIX}/secrets" \
             OPENAI_API_KEY TAVILY_API_KEY CLERK_SECRET_KEY MASSIVE_API_KEY PUSHOVER_TOKEN
-          # The premium email list is created once (from the secret, if set) and never
-          # overwritten, so addresses added in Parameter Store survive later deploys.
-          uv run python scripts/deploy.py put-secrets --path "/${STACK_PREFIX}/secrets" --create-only PREMIUM_USER_EMAILS
 
       - name: Data stack
         env:
