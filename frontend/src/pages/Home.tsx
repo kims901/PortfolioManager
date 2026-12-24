@@ -19,32 +19,45 @@ export function RunNowButton() {
   const active = activity.data?.active_run;
   const [open, setOpen] = useState(false);
   const [runId, setRunId] = useState<string | null>(null);
+  const [startPressed, setStartPressed] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   const startError = run.isError ? (run.error instanceof ApiError ? run.error.message : SERVER_UNREACHABLE) : null;
 
+  // Run now only opens the window. The run starts when the user presses Start run there.
   const onClick = () => {
+    run.reset();
     if (active) {
-      run.reset();
       setRunId(active.run_id); // a run is already going: show its agents
+      setStartPressed(true);
     } else {
       setRunId(null);
-      run.mutate(undefined, { onSuccess: (r) => setRunId(r.run_id) });
+      setStartPressed(false);
     }
     setOpen(true);
   };
 
+  const onStart = useCallback(() => {
+    setStartPressed(true); // disabled from the first press, so a run starts only once
+    run.mutate(undefined, {
+      onSuccess: (r) => setRunId(r.run_id),
+      onError: () => setStartPressed(false), // nothing started, so Start run can be pressed again
+    });
+  }, [run]);
+
   return (
     <div className="row">
-      <button className="btn btn-primary" disabled={run.isPending} onClick={onClick}>
-        {active ? `Run in progress (${active.status})` : run.isPending ? "Starting…" : "Run now"}
+      <button className="btn btn-primary" onClick={onClick}>
+        {active ? `Run in progress (${active.status})` : "Run now"}
       </button>
-      {startError && !open && (
-        <span className="error" role="alert">
-          {startError}
-        </span>
-      )}
       {open && (
-        <RunOverlay runId={runId} starting={run.isPending} startError={startError} onClose={close} />
+        <RunOverlay
+          runId={runId}
+          starting={run.isPending}
+          startError={startError}
+          onClose={close}
+          onStart={onStart}
+          startPressed={startPressed}
+        />
       )}
     </div>
   );

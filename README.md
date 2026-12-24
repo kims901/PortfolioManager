@@ -147,7 +147,7 @@ Changing a secret and re-running the deploy updates it in AWS Systems Manager Pa
    **variable** named `AWS_DEPLOY_ROLE_ARN`. Later deploys use short-lived OIDC credentials, and
    you can delete the two AWS key secrets.
 
-Then sign up, pick a starting style, turn on the schedule, click **Run now**, and watch the
+Then sign up, pick a starting style, turn on the schedule, click **Run now** and then **Start run**, and watch the
 activity log, trades with rationale, and strategy changes.
 
 Later pushes to `main` update everything with no manual steps. On a new AWS account, choose

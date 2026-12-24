@@ -76,8 +76,14 @@ function agentDetail(id: AgentId, state: AgentState, run: Run | undefined): stri
   return "";
 }
 
-function headline(run: Run | undefined, startError: string | null, starting: boolean): [string, string] {
+function headline(
+  run: Run | undefined,
+  startError: string | null,
+  starting: boolean,
+  ready: boolean,
+): [string, string] {
   if (startError) return ["Could not start the run", startError];
+  if (ready) return ["Ready to start a run", "The Planner, Researcher and Trader work in turn. Press Start run to begin."];
   if (starting || !run) return ["Starting the run…", "Sending the request to the backend."];
   if (run.status === "queued") return ["Run queued", "The Planner is about to start."];
   if (run.status === "running") {
@@ -98,17 +104,22 @@ export function RunOverlay({
   starting,
   startError,
   onClose,
+  onStart,
+  startPressed = true,
 }: {
   runId: string | null;
   starting: boolean;
   startError: string | null;
   onClose: () => void;
+  onStart?: () => void; // starts the run; the window opens without starting one
+  startPressed?: boolean; // Start run was pressed (or a run is already going): the button stays disabled
 }) {
   const query = useRun(runId);
   const run = query.data;
   const models = useSettings().data?.models ?? [];
   const modelLabel = (id: string | null | undefined) => (id ? (models.find((m) => m.id === id)?.label ?? id) : null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const startRef = useRef<HTMLButtonElement>(null);
   const cancel = useCancelRun();
   const canCancel = !!runId && !!run && !isRunOver(run.status);
   const cancelError = cancel.isError
@@ -117,7 +128,8 @@ export function RunOverlay({
       : SERVER_UNREACHABLE
     : null;
   const states = agentStates(run);
-  const over = !!startError || isRunOver(run?.status);
+  const ready = !runId && !starting && !startError && !startPressed; // waiting for Start run
+  const over = !!startError || isRunOver(run?.status) || ready;
   const live = !!run && !isRunOver(run.status);
   const events = useRunEvents(startError ? null : runId, live).data ?? [];
   const [now, setNow] = useState(() => Date.now());
@@ -126,11 +138,16 @@ export function RunOverlay({
     const t = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(t);
   }, [live]);
-  const [title, sub] = headline(run, startError ?? (query.isError ? (query.error as Error).message : null), starting);
+  const [title, sub] = headline(
+    run,
+    startError ?? (query.isError ? (query.error as Error).message : null),
+    starting,
+    ready,
+  );
   const tone = startError || run?.status === "failed" || run?.status === "research_failed" ? "down" : over ? "up" : "accent";
 
   useEffect(() => {
-    closeRef.current?.focus();
+    (startRef.current && !startRef.current.disabled ? startRef.current : closeRef.current)?.focus();
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -150,12 +167,22 @@ export function RunOverlay({
             )}
           </div>
           <div className="row run-panel-actions">
+            {onStart && (
+              <button
+                ref={startRef}
+                className="btn btn-primary"
+                disabled={startPressed || starting}
+                onClick={onStart}
+              >
+                {starting ? "Starting…" : startPressed ? "Run started" : "Start run"}
+              </button>
+            )}
             {canCancel && (
               <button className="btn btn-danger" disabled={cancel.isPending} onClick={() => cancel.mutate(runId)}>
                 {cancel.isPending ? "Cancelling…" : "Cancel run"}
               </button>
             )}
-            <button ref={closeRef} className={over ? "btn btn-primary" : "btn"} onClick={onClose}>
+            <button ref={closeRef} className={over && !ready ? "btn btn-primary" : "btn"} onClick={onClose}>
               {over ? "Close" : "Hide"}
             </button>
           </div>
