@@ -1,5 +1,5 @@
 """Trader Lambda: Accounts, Push Notification and Market Data MCP servers, plus the
-reference's "Researcher" tool for follow-up questions (at most two per run, never
+reference's "Researcher" tool for follow-up questions (at most MAX_FOLLOWUP_RESEARCH per run, never
 overlapping). Trades or holds, sends a push summary, and ends with a short appraisal.
 """
 

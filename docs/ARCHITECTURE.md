@@ -37,10 +37,11 @@ flowchart LR
   SCH -.failed delivery.-> DLQ
   PL -->|sync| RS
   PL -->|sync, with brief| TR
-  TR -->|follow-up research, max 2| RS
+  TR -->|follow-up research, max 1| RS
   API & PL & RS & TR & CL --> DDB
   RS --> MEM
   CL -->|is the user gone?| CLERK
+  PL -->|is the user premium?| CLERK
   PL & RS & TR & API & CL --> SM
   RS & TR & PL --> BR
   RS & TR & PL --> EXT
@@ -52,7 +53,9 @@ flowchart LR
 2. Plain code checks, in order: the user picked a style; the market is open (NYSE calendar with
    holidays and early closes; always open in simulator mode; any failure means closed) unless
    `RUN_EVEN_WHEN_MARKET_IS_CLOSED`; the per-user lock (no overlapping runs); the daily run cap.
-   It reads the next mode (`trade` or `rebalance`) from DynamoDB.
+   It reads the next mode (`trade` or `rebalance`) from DynamoDB, asks Clerk once whether the
+   user is premium, and picks the models: the schedule's own models for a scheduled run, the
+   Settings models for Run now, each falling back to GPT-6 Luna if the user may not use it.
 3. Code calculates the performance facts: realized and unrealized profit per position, win rate,
    total return, return since the last strategy change, and recent trade rationales.
 4. One small LLM call (OpenAI GPT-6 Luna on Bedrock) picks the research focus (`ResearchFocus`).
@@ -61,7 +64,7 @@ flowchart LR
    with sources and dates, checkpoints and uploads the database with a conditional write, and
    deletes the local copy. **If this first research fails, the run stops and nothing is traded.**
 6. The Planner invokes the **Trader** Lambda with the brief. The Trader has the Accounts, Push and
-   Market Data MCP servers and a `Researcher` tool (at most two follow-ups, never overlapping).
+   Market Data MCP servers and a `Researcher` tool (at most one follow-up, never overlapping).
    It trades or holds, may change its strategy with a reason, sends a push summary, and ends with
    a 2 to 3 sentence appraisal.
 7. The Planner saves the portfolio value, the appraisal and the final status, and flips the mode
@@ -76,17 +79,24 @@ keeps a safety margin so it can always save a final status.
 | Agent | Model | Sees | Tools |
 |---|---|---|---|
 | Planner (focus only) | OpenAI GPT-6 Luna | strategy, performance facts, mode | none |
-| Researcher | the user's model | the research request | Fetch (safe), Tavily `tavily_search`, Memory (libSQL knowledge graph) |
-| Trader | the user's model | strategy, performance facts, brief | Accounts, Push, Market Data (Massive's server or the simulator), Researcher (max 2) |
+| Researcher | the user's researcher model | the research request | Fetch (safe), Tavily `tavily_search`, Memory (libSQL knowledge graph) |
+| Trader | the user's trader model | strategy, performance facts, brief | Accounts, Push, Market Data (Massive's server or the simulator), Researcher (max 1) |
 
 Agents exchange `ResearchFocus`, `ResearchBrief`, `TraderRequest` and `TraderResponse`
 Pydantic objects (`backend/shared/models.py`), never conversations.
+
+All models run on Amazon Bedrock (Converse API, `backend/shared/bedrock.py`), called with each
+agent Lambda's IAM role. Users pick a trader and a researcher model for Run now in Settings, and
+another pair for scheduled runs on the Schedule page. Premium users (`{"premium": true}` in their
+Clerk public metadata) may pick any model; everyone else can't pick Amazon Nova Pro or OpenAI
+GPT-5.5, and their scheduled runs use only gpt-oss-20b, GPT-6 Luna, gpt-oss-120b or GPT-5.6 Luna.
+The API refuses other choices with 403, and the Planner checks again at run time.
 
 ## Data model (DynamoDB, partition key `user_id` everywhere)
 
 | Table | Sort key | Contents |
 |---|---|---|
-| accounts | none | cash (Decimal), holdings `{symbol: {quantity, cost}}`, version, next mode, style, strategy, model, Pushover user key, schedule settings |
+| accounts | none | cash (Decimal), holdings `{symbol: {quantity, cost}}`, version, next mode, style, strategy, trader and researcher models, Pushover user key, schedule settings (with their own models) |
 | trades | `timestamp#trade_id` | side, quantity, execution price, total, realized profit, rationale, run ID |
 | history | `ts` | portfolio value points (after each trade and at the end of each run) |
 | strategies | `version` | every strategy with date, run ID, reason and portfolio value at the change |
@@ -102,9 +112,11 @@ never lost or doubled.
 
 - Clerk session tokens from a JWT template with `aud = portfolio-manager-api`. API Gateway checks
   issuer, audience and expiry; the API Lambda checks them again plus the authorized party
-  (`azp`) and takes the user ID only from `sub`.
+  (`azp`) and takes the user ID only from `sub`. Premium status comes from the token's `premium`
+  claim, which only the Clerk dashboard or the secret key can set, never the user.
 - Least-privilege IAM role per Lambda. API keys are read from Parameter Store (SecureString) at
-  cold start; only the parameter path and names are in environment variables.
+  cold start; only the parameter path and names are in environment variables. Model calls use
+  `bedrock:InvokeModel` on the app's models only; no role can subscribe to Marketplace models.
 - Untrusted content (web pages, search results, memory, briefs, strategy text) is labelled as data
   in every prompt and can never change rules, tools or limits; the user ID is never chosen by an
   LLM.
