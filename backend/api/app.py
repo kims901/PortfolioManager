@@ -297,6 +297,17 @@ def activity(
     return {"logs": logs, "active_run": _active_run(repo, user.user_id)}
 
 
+@app.delete("/api/activity")
+def clear_activity(user: Principal = Depends(current_user), repo: Repository = Depends(get_repo)) -> dict[str, Any]:
+    """Deletes the user's activity log. Trades, holdings, value history, strategies and the run
+    history stay. Refused while a run works, so its live feed in the Run now window isn't cut."""
+    if Locks(repo).holder(user.user_id, "run") or _active_run(repo, user.user_id):
+        raise HTTPException(status_code=409, detail="Wait for the current run to finish")
+    repo.clear_logs(user.user_id)
+    log.info("activity log cleared")
+    return {"cleared": True}
+
+
 @app.get("/api/strategy")
 def strategy(user: Principal = Depends(current_user), repo: Repository = Depends(get_repo)) -> dict[str, Any]:
     account = repo.get_account(user.user_id)

@@ -129,7 +129,7 @@ Each page follows the same pattern: call one or more hooks, show `Loading` while
 - Four stat tiles: cash, invested (summed from holdings), number of positions, and the trader and researcher models.
 - `PortfolioChart` (value over time) beside `Allocation`, a horizontal stacked bar plus legend computed here from holdings and cash.
 - `Heatmap` and `HoldingsTable` (shares, average cost, price, value, unrealized P/L, weight; some columns hide on small screens).
-- The current strategy text and latest appraisal, then `TradesList` and `ActivityLog`.
+- The current strategy text and latest appraisal, then `TradesList` and `ActivityLog`. The Activity panel's header has a **Clear activity** link (`ClearActivity`, `useClearActivity`): it asks "Delete all activity? This can't be undone." and only then calls `DELETE /api/activity`, which removes the activity log and nothing else.
 
 All numbers come straight from the backend; the page only sorts, sums and formats. `STARTING_CASH` is hard-coded here and repeated in the copy on Public and StylePicker, so change all three if the starting amount ever changes.
 

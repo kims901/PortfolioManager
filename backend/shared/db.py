@@ -517,6 +517,10 @@ class Repository:
                     continue
                 batch.delete_item(Key={"user_id": user_id, sort_key: item[sort_key]})
 
+    def clear_logs(self, user_id: str) -> None:
+        """Delete the user's activity log only; trades, holdings, history, strategies and runs stay."""
+        self._delete_partition(self.logs, user_id, "sk")
+
     def reset_account(self, user_id: str) -> None:
         """Back to $10,000 with no holdings, trades, history or strategy; style picked again."""
         for table, sk in (
