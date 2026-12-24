@@ -284,6 +284,7 @@ img { max-width: 100%; display: block; }
 .strategy-editor { margin-top: 4px; }
 .strategy-editor textarea { font: inherit; line-height: 1.55; resize: vertical; min-height: 180px; }
 .field-hint { font-size: 12.5px; }
+.starting-cash { max-width: 320px; margin-top: 20px; }
 .clear-confirm { gap: 8px; font-size: 13px; justify-content: flex-end; }
 .clear-error { font-size: 12.5px; }
 

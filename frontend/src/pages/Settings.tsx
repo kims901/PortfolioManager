@@ -216,7 +216,7 @@ export function Settings() {
       )}
       <ConfirmAction
         title="Reset account"
-        description="Restores $25,000 of simulated cash and clears all holdings, trades, history, strategy versions and research memory. You will pick a starting style again. Your schedule stays as it is."
+        description="Clears all holdings, trades, history, strategy versions and research memory. You will pick a starting style and a starting amount again ($25,000 unless you change it). Your schedule stays as it is."
         word="RESET"
         button="Reset account"
         onConfirm={() => reset.mutate()}
