@@ -387,10 +387,7 @@ USER_SAFE_ERROR_TYPES = frozenset({"stale", "cancelled"})
 
 
 def support_message(settings: Settings) -> str:
-    phone = settings.support_phone
-    if phone:
-        return f"Something went wrong with this run. Please call support at {phone}."
-    return "Something went wrong with this run. Please contact support."
+    return f"Something went wrong with this run. Please call support at {settings.support_phone}."
 
 
 def _user_error(run: dict[str, Any], settings: Settings) -> str | None:

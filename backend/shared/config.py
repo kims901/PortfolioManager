@@ -108,6 +108,10 @@ def load_dotenv_if_local() -> None:
         os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
+# Placeholder shown to users until SUPPORT_PHONE is set (.env locally, the repository variable in AWS).
+DEFAULT_SUPPORT_PHONE = "xxx-xxx-xxxx"
+
+
 @dataclass(frozen=True)
 class Settings:
     region: str = "us-east-1"
@@ -138,7 +142,7 @@ class Settings:
     planner_function: str = "planner"
     researcher_function: str = "researcher"
     trader_function: str = "trader"
-    support_phone: str = ""  # shown to users when a run fails; empty shows "contact support" without a number
+    support_phone: str = DEFAULT_SUPPORT_PHONE  # shown to users when a run fails
 
 
 def allowed_models(settings: Settings, *, premium: bool = False, scheduled: bool = False) -> list[str]:
@@ -208,5 +212,5 @@ def get_settings() -> Settings:
         planner_function=os.getenv("PLANNER_FUNCTION", "planner"),
         researcher_function=os.getenv("RESEARCHER_FUNCTION", "researcher"),
         trader_function=os.getenv("TRADER_FUNCTION", "trader"),
-        support_phone=os.getenv("SUPPORT_PHONE", "").strip(),
+        support_phone=os.getenv("SUPPORT_PHONE", "").strip() or DEFAULT_SUPPORT_PHONE,
     )

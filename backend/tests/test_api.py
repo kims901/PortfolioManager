@@ -534,7 +534,7 @@ def test_failed_run_shows_support_message_not_technical_error(client, repo):
     repo.put_run("user_alice", "r-closed", status="skipped_market_closed", error="market closed")
 
     body = client.get("/api/runs/r-fail", headers=auth()).json()
-    assert body["error"] == "Something went wrong with this run. Please contact support."
+    assert body["error"] == "Something went wrong with this run. Please call support at xxx-xxx-xxxx."
     listed = {r["run_id"]: r["error"] for r in client.get("/api/runs", headers=auth()).json()}
     assert "Bedrock" not in str(listed)
     assert listed["r-stale"] == "The run stopped."

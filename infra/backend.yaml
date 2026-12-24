@@ -74,7 +74,7 @@ Parameters:
   SupportPhone:
     Type: String
     Default: ""
-    Description: Optional support phone number shown to users when a run fails (from the SUPPORT_PHONE repository variable).
+    Description: Optional support phone number shown to users when a run fails (from the SUPPORT_PHONE repository variable). Empty shows xxx-xxx-xxxx.
   MonthlyBudgetUsd:
     Type: Number
     Default: 0

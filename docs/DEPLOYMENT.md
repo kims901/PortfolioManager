@@ -81,9 +81,9 @@ Keep `STACK_PREFIX` as `portfolio-manager`: the deploy role's permissions are sc
 
 **Support phone number.** When a run fails, users see "Something went wrong with this run. Please
 call support at …" instead of the technical error, which stays in the run record and the logs.
-The number is not in this public repository: set the repository variable `SUPPORT_PHONE`
+Keep the real number out of this public repository: set the repository variable `SUPPORT_PHONE`
 (Settings, Secrets and variables, Actions, Variables) and run the deploy, or put
-`SUPPORT_PHONE=` in `.env` locally. Without it, users see "Please contact support."
+`SUPPORT_PHONE=` in `.env` locally. Without it, users see the placeholder `xxx-xxx-xxxx`.
 
 ## Amazon Bedrock
 
