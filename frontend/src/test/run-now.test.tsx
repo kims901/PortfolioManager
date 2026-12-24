@@ -113,6 +113,11 @@ describe("Run now", () => {
     const cards = screen.getAllByRole("listitem");
     expect(cards.map((c) => c.getAttribute("data-state"))).toEqual(["done", "working", "waiting"]);
     expect(cards[0]).toHaveTextContent("Focus: Chip makers");
+    expect(cards.map((c) => c.querySelector("svg.agent-art")?.getAttribute("data-agent"))).toEqual([
+      "planner",
+      "researcher",
+      "trader",
+    ]);
     await userEvent.click(screen.getByRole("button", { name: "Hide" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
