@@ -132,6 +132,13 @@ Resources:
                   - Fn::ImportValue: !Sub "${DataStackName}-LogsTableArn"
                   - Fn::ImportValue: !Sub "${DataStackName}-LimitsTableArn"
               - Effect: Allow
+                Sid: StrategyGuardModel
+                # Guardrails on a strategy the user edits (shared/strategy_guard.py GUARD_MODEL).
+                Action: bedrock:InvokeModel
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.amazon.nova-2-lite-*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-2-lite-*"
+              - Effect: Allow
                 Action:
                   - s3:ListBucketVersions
                   - s3:ListBucket

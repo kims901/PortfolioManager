@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import secrets
 import time
+from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
@@ -32,12 +33,12 @@ from backend.api.deps import (
     get_prices,
     get_repo,
     get_schedules,
+    get_strategy_guard,
 )
 from backend.shared.auth import Principal
 from backend.shared.clerk import ClerkClient
 from backend.shared.config import (
     DEFAULT_MODEL,
-    INITIAL_BALANCE,
     MAX_STRATEGY_CHARS,
     MODEL_LABELS,
     MODEL_PROVIDERS,
@@ -45,6 +46,7 @@ from backend.shared.config import (
     SCHEDULE_NEEDS_PREMIUM,
     Settings,
     allowed_models,
+    starting_balance,
     user_models,
 )
 from backend.shared.db import AccountMissing, Repository, new_id
@@ -57,6 +59,7 @@ from backend.shared.money import iso, money, utc_now
 from backend.shared.observability import emit_metric, log_context, new_span_id, setup_logging
 from backend.shared.plans import is_premium
 from backend.shared.schedules import PRESETS, ScheduleConfig, ScheduleManager
+from backend.shared.strategy_guard import GUARD_UNAVAILABLE, GuardUnavailable, GuardVerdict
 from backend.shared.styles import STYLES, style_list
 
 LOG_COLORS = {
@@ -205,7 +208,7 @@ def onboarding(
     repo.ensure_account(user.user_id)
     if not repo.onboard(user.user_id, body.style, STYLES[body.style]["strategy"]):
         raise HTTPException(status_code=409, detail="A starting style was already chosen")
-    repo.record_value(user.user_id, Decimal(INITIAL_BALANCE), reason="start")
+    repo.record_value(user.user_id, starting_balance(repo.get_account(user.user_id)), reason="start")
     return {"onboarded": True, "style": body.style}
 
 
@@ -230,7 +233,7 @@ def portfolio(
     account = repo.get_account(user.user_id)
     valued = value_holdings(account, prices)
     value = Decimal(valued["portfolio_value"])
-    start = Decimal(INITIAL_BALANCE)
+    start = starting_balance(account)
     model, researcher_model = user_models(account, settings, premium=is_premium(user))
     simulator = prices.source == "simulator"
     return {
@@ -242,6 +245,7 @@ def portfolio(
         "researcher_model_label": MODEL_LABELS.get(researcher_model, researcher_model),
         "cash": _num(valued["cash"]),
         "portfolio_value": _num(value),
+        "starting_cash": _num(start),
         "pnl": _num(money(value - start)),
         "total_return_pct": _num(((value - start) / start * 100).quantize(Decimal("0.01"))),
         "holdings": [{k: (_num(v) if isinstance(v, Decimal) else v) for k, v in h.items()} for h in valued["holdings"]],
@@ -321,10 +325,12 @@ def edit_strategy(
     user: Principal = Depends(current_user),
     repo: Repository = Depends(get_repo),
     prices: PriceService = Depends(get_prices),
+    guard: Callable[[str], GuardVerdict] = Depends(get_strategy_guard),
 ) -> dict[str, Any]:
     """The user rewrites their strategy. It becomes a new version (source "user_edit") that the
     trader follows from the next run. Refused while a run works, so a run never switches strategy
-    halfway or overwrites the user's edit with its own."""
+    halfway or overwrites the user's edit with its own. The text must pass the guardrails
+    (shared/strategy_guard.py) first; if they can't be checked, nothing is saved (fail closed)."""
     from backend.shared.portfolio import portfolio_value
 
     text = body.strategy.strip()
@@ -337,6 +343,12 @@ def edit_strategy(
         raise HTTPException(status_code=409, detail="The strategy is the same as the current one")
     if Locks(repo).holder(user.user_id, "run") or _active_run(repo, user.user_id):
         raise HTTPException(status_code=409, detail="Wait for the current run to finish")
+    try:
+        verdict = guard(text)
+    except GuardUnavailable:
+        raise HTTPException(status_code=503, detail=GUARD_UNAVAILABLE) from None
+    if not verdict.allowed:
+        raise HTTPException(status_code=422, detail=verdict.user_message())
     note = " ".join(body.note.split())
     reason = f"Edited by the user: {note}" if note else "Edited by the user"
     version = repo.change_strategy(

@@ -24,6 +24,7 @@ from backend.shared.config import (
     SPREAD,
     Settings,
     get_settings,
+    starting_balance,
 )
 from backend.shared.models import Position, Trade
 from backend.shared.money import iso, money, price, utc_now
@@ -98,6 +99,7 @@ class Repository:
                 Item={
                     "user_id": user_id,
                     "balance": Decimal(INITIAL_BALANCE),
+                    "starting_balance": Decimal(INITIAL_BALANCE),
                     "holdings": {},
                     "version": 0,
                     "next_mode": "trade",
@@ -150,6 +152,7 @@ class Repository:
     def onboard(self, user_id: str, style: str, strategy: str) -> bool:
         """Set the starting style once. Returns False if the user already picked one."""
         now = iso()
+        start = starting_balance(self.find_account(user_id))
         try:
             self.client.transact_write_items(
                 TransactItems=[
@@ -183,7 +186,7 @@ class Repository:
                                 "reason": f"Starting style chosen by the user: {style}",
                                 "run_id": None,
                                 "created_at": now,
-                                "portfolio_value": Decimal(INITIAL_BALANCE),
+                                "portfolio_value": start,
                                 "source": "user",
                             },
                         }
@@ -530,7 +533,8 @@ class Repository:
         self._delete_partition(self.logs, user_id, "sk")
 
     def reset_account(self, user_id: str) -> None:
-        """Back to $10,000 with no holdings, trades, history or strategy; style picked again."""
+        """Back to the starting cash (INITIAL_BALANCE, $25,000) with no holdings, trades, history or
+        strategy; style picked again. A reset also moves an older $10,000 account to the new amount."""
         for table, sk in (
             (self.trades, "sk"),
             (self.history, "ts"),
@@ -542,8 +546,8 @@ class Repository:
         self.accounts.update_item(
             Key={"user_id": user_id},
             UpdateExpression=(
-                "SET balance = :b, holdings = :h, version = version + :one, next_mode = :m, onboarded = :f, "
-                "#st = :null, strategy = :e, strategy_version = :zero, latest_appraisal = :e, "
+                "SET balance = :b, starting_balance = :b, holdings = :h, version = version + :one, next_mode = :m, "
+                "onboarded = :f, #st = :null, strategy = :e, strategy_version = :zero, latest_appraisal = :e, "
                 "latest_run_id = :null, updated_at = :now"
             ),
             ConditionExpression="attribute_exists(user_id)",

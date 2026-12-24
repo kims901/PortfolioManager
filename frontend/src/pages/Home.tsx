@@ -106,7 +106,6 @@ export function ClearActivity() {
 }
 
 const ALLOC_COLORS = ["var(--alloc-1)", "var(--alloc-2)", "var(--alloc-3)", "var(--alloc-4)", "var(--alloc-5)", "var(--alloc-6)"];
-const STARTING_CASH = 10_000;
 
 function Allocation({ holdings, cash, total }: { holdings: Holding[]; cash: number; total: number }) {
   const rows = [...holdings]
@@ -226,7 +225,7 @@ export function Home() {
             <span className="pill" data-tone={t}>
               {pct(p.total_return_pct)}
             </span>
-            <span>since the start, from {money(STARTING_CASH)} of simulated cash</span>
+            <span>since the start, from {money(p.starting_cash ?? 25_000)} of simulated cash</span>
           </div>
         </div>
         <div className="hero-meta">

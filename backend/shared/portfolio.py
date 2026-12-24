@@ -10,7 +10,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
-from backend.shared.config import INITIAL_BALANCE
+from backend.shared.config import starting_balance
 from backend.shared.db import Repository, _positions
 from backend.shared.market_data import PriceService, PriceUnavailable
 from backend.shared.models import PerformanceFacts, PositionFacts
@@ -61,6 +61,7 @@ def portfolio_value(account: dict[str, Any], prices: PriceService) -> Decimal:
 
 def performance_facts(repo: Repository, user_id: str, prices: PriceService, rationales: int = 10) -> PerformanceFacts:
     account = repo.get_account(user_id)
+    start = starting_balance(account)
     valued = value_holdings(account, prices)
     trades = repo.list_trades(user_id)
     strategies = repo.strategy_history(user_id)
@@ -96,7 +97,7 @@ def performance_facts(repo: Repository, user_id: str, prices: PriceService, rati
     since_change = None
     if strategies:
         last = strategies[-1]
-        base = Decimal(last.get("portfolio_value") or INITIAL_BALANCE)
+        base = Decimal(last.get("portfolio_value") or start)
         since_change = _pct(value, base)
 
     recent = []
@@ -109,8 +110,9 @@ def performance_facts(repo: Repository, user_id: str, prices: PriceService, rati
 
     return PerformanceFacts(
         cash=str(valued["cash"]),
+        starting_balance=str(start),
         portfolio_value=str(value),
-        total_return_pct=_pct(value, Decimal(INITIAL_BALANCE)),
+        total_return_pct=_pct(value, start),
         return_since_strategy_change_pct=since_change,
         win_rate_pct=str((Decimal(wins) / sells * HUNDRED).quantize(Decimal("0.1"))) if sells else None,
         closed_trades=sells,
@@ -127,7 +129,7 @@ def facts_text(facts: PerformanceFacts) -> str:
     """Plain text for the prompt. Every number here was calculated in code."""
     lines = [
         f"Cash: ${facts.cash}",
-        f"Portfolio value: ${facts.portfolio_value} (started at ${INITIAL_BALANCE})",
+        f"Portfolio value: ${facts.portfolio_value} (started at ${facts.starting_balance})",
         f"Total return: {facts.total_return_pct}%",
         f"Return since your last strategy change: "
         f"{facts.return_since_strategy_change_pct + '%' if facts.return_since_strategy_change_pct else 'n/a'}",

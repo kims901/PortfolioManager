@@ -33,7 +33,7 @@ export function StylePicker() {
       <div className="landing landing-narrow">
         <h1>Pick a starting style</h1>
         <p className="lead" style={{ fontSize: 16 }}>
-          Your AI trader starts with $10,000 of simulated money and this style. After today, the trader updates its
+          Your AI trader starts with $25,000 of simulated money and this style. After today, the trader updates its
           strategy from how its trades actually perform, and you can change it yourself at any time on the Strategy page.
         </p>
         {styles.isPending && <p role="status">Loading styles…</p>}
