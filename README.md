@@ -91,6 +91,8 @@ models on Amazon Bedrock, the only real AWS service it uses. It signs those call
 profile named by `BEDROCK_AWS_PROFILE` in `.env` (default `default`; create it with
 `aws configure` or `aws configure sso`), which needs `bedrock:InvokeModel` (see "Amazon
 Bedrock" in docs/DEPLOYMENT.md). Saved schedules do not fire locally.
+To see the Run now window without any keys, click **Watch a demo run** next to Run now: it
+replays a sample run in the browser, calls nothing and makes no trades.
 
 Without any keys you can still run two complete, fully mocked cycles (one trade run, one
 rebalance run) with the real MCP servers and database code:

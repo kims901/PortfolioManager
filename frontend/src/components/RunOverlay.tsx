@@ -6,6 +6,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, SERVER_UNREACHABLE, type AgentId, type Run } from "../api";
+import { useDemoRun } from "../demo";
 import { isRunOver, useCancelRun, useRun, useRunEvents, useSettings } from "../hooks";
 import { AgentArt } from "./AgentArt";
 import { AgentFeed, agentActivity } from "./AgentFeed";
@@ -98,14 +99,17 @@ export function RunOverlay({
   starting,
   startError,
   onClose,
+  demo = false,
 }: {
   runId: string | null;
   starting: boolean;
   startError: string | null;
   onClose: () => void;
+  demo?: boolean; // replay a sample run in the browser: no API calls, nothing traded
 }) {
-  const query = useRun(runId);
-  const run = query.data;
+  const query = useRun(demo ? null : runId);
+  const demoRun = useDemoRun(demo);
+  const run = demo ? demoRun.run : query.data;
   const models = useSettings().data?.models ?? [];
   const modelLabel = (id: string | null | undefined) => (id ? (models.find((m) => m.id === id)?.label ?? id) : null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -119,14 +123,23 @@ export function RunOverlay({
   const states = agentStates(run);
   const over = !!startError || isRunOver(run?.status);
   const live = !!run && !isRunOver(run.status);
-  const events = useRunEvents(startError ? null : runId, live).data ?? [];
+  const liveEvents = useRunEvents(startError || demo ? null : runId, live).data;
+  const events = demo ? demoRun.events : (liveEvents ?? []);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!live) return;
     const t = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(t);
   }, [live]);
-  const [title, sub] = headline(run, startError ?? (query.isError ? (query.error as Error).message : null), starting);
+  const [heading, liveSub] = headline(run, startError ?? (query.isError ? (query.error as Error).message : null), starting);
+  const title = demo ? heading.replace(/^Run /, "Demo run ") : heading;
+  const sub = !demo
+    ? liveSub
+    : run?.status === "succeeded"
+      ? "2 sample trades. Nothing was actually traded."
+      : run?.status === "cancelled"
+        ? "You stopped the demo. Nothing was traded."
+        : "A sample run, played in your browser. Hide or Cancel run stops it.";
   const tone = startError || run?.status === "failed" || run?.status === "research_failed" ? "down" : over ? "up" : "accent";
 
   useEffect(() => {
@@ -141,7 +154,15 @@ export function RunOverlay({
       <div className="run-panel" role="dialog" aria-modal="true" aria-labelledby="run-overlay-title">
         <div className="run-panel-head">
           <div>
-            <span className="label">Run now</span>
+            <span className="label">
+              {demo ? (
+                <span className="pill" data-tone="warn">
+                  Demo: sample data, no AWS calls, no trades
+                </span>
+              ) : (
+                "Run now"
+              )}
+            </span>
             <h2 id="run-overlay-title">{title}</h2>
             {sub && (
               <p className={tone === "down" ? "error" : "muted"} role={tone === "down" ? "alert" : undefined}>
@@ -151,8 +172,17 @@ export function RunOverlay({
           </div>
           <div className="row run-panel-actions">
             {canCancel && (
-              <button className="btn btn-danger" disabled={cancel.isPending} onClick={() => cancel.mutate(runId)}>
+              <button
+                className="btn btn-danger"
+                disabled={cancel.isPending}
+                onClick={() => (demo ? demoRun.cancel() : cancel.mutate(runId))}
+              >
                 {cancel.isPending ? "Cancelling…" : "Cancel run"}
+              </button>
+            )}
+            {demo && over && (
+              <button className="btn" onClick={demoRun.replay}>
+                Replay demo
               </button>
             )}
             <button ref={closeRef} className={over ? "btn btn-primary" : "btn"} onClick={onClose}>

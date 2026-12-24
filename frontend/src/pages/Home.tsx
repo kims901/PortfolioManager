@@ -19,10 +19,17 @@ export function RunNowButton() {
   const active = activity.data?.active_run;
   const [open, setOpen] = useState(false);
   const [runId, setRunId] = useState<string | null>(null);
+  const [demo, setDemo] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   const startError = run.isError ? (run.error instanceof ApiError ? run.error.message : SERVER_UNREACHABLE) : null;
 
+  const onDemo = () => {
+    setDemo(true);
+    setOpen(true);
+  };
+
   const onClick = () => {
+    setDemo(false);
     if (active) {
       run.reset();
       setRunId(active.run_id); // a run is already going: show its agents
@@ -38,13 +45,23 @@ export function RunNowButton() {
       <button className="btn btn-primary" disabled={run.isPending} onClick={onClick}>
         {active ? `Run in progress (${active.status})` : run.isPending ? "Starting…" : "Run now"}
       </button>
-      {startError && !open && (
+      <button className="btn btn-ghost" onClick={onDemo} title="Replays a sample run. Nothing is traded and AWS isn't called.">
+        Watch a demo run
+      </button>
+      {startError && !open && !demo && (
         <span className="error" role="alert">
           {startError}
         </span>
       )}
       {open && (
-        <RunOverlay runId={runId} starting={run.isPending} startError={startError} onClose={close} />
+        <RunOverlay
+          key={demo ? "demo" : "run"}
+          runId={demo ? null : runId}
+          starting={!demo && run.isPending}
+          startError={demo ? null : startError}
+          onClose={close}
+          demo={demo}
+        />
       )}
     </div>
   );
