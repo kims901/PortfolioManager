@@ -76,10 +76,19 @@ def setup_tracing(repo: Repository) -> None:
     _tracing_ready = True
 
 
+def agent_for_workflow(workflow: str) -> str:
+    """Which of the three agents a workflow belongs to, for the Run now window's activity feed."""
+    if workflow == "plan":
+        return "planner"
+    if workflow.startswith("research"):
+        return "researcher"
+    return "trader"
+
+
 def run_config(workflow: str, user_id: str, run_id: str) -> RunConfig:
     """group_id puts every agent trace of one run (plan, research, follow-ups, trade) in one
     group (on the OpenAI Traces page, when trace export is on); span_id links the trace to the step in our own logs."""
-    metadata = {"user_id": user_id, "run_id": run_id}
+    metadata = {"user_id": user_id, "run_id": run_id, "agent": agent_for_workflow(workflow)}
     span_id = current_span_id()
     if span_id:
         metadata["span_id"] = span_id

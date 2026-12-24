@@ -8,6 +8,7 @@ import {
   type Activity,
   type Portfolio,
   type Run,
+  type RunEvent,
   type ScheduleConfig,
   type ScheduleResponse,
   type StrategyResponse,
@@ -87,13 +88,26 @@ export function useRun(runId: string | null) {
     queryFn: async () => {
       const run = await api<Run>(`/api/runs/${encodeURIComponent(runId ?? "")}`);
       if (isRunOver(run.status)) {
-        for (const key of ["activity", "runs", "portfolio", "trades", "strategy"]) {
+        for (const key of ["activity", "runs", "portfolio", "trades", "strategy", "run-events"]) {
           void qc.invalidateQueries({ queryKey: [key] });
         }
       }
       return run;
     },
     refetchInterval: (query) => (isRunOver(query.state.data?.status) ? false : RUN_POLL_MS),
+    refetchIntervalInBackground: false,
+  });
+}
+
+// What each agent of a run has done so far, polled with the run while it works.
+export function useRunEvents(runId: string | null, live: boolean) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["run-events", runId],
+    enabled: !!runId,
+    queryFn: async () =>
+      (await api<{ events?: RunEvent[] }>(`/api/runs/${encodeURIComponent(runId ?? "")}/events`)).events ?? [],
+    refetchInterval: live ? RUN_POLL_MS : false,
     refetchIntervalInBackground: false,
   });
 }

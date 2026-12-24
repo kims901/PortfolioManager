@@ -138,7 +138,9 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
         else:
             repo.put_run(user_id, run_id, status=status, trigger=event.trigger, finished_at=iso(), **extra)
         log.info("run skipped", extra={"status": status, "reason": extra.get("error")})
-        repo.write_log(user_id, "trace", f"Run skipped: {SKIP_REASONS.get(status, status)}", run_id=run_id)
+        repo.write_log(
+            user_id, "trace", f"Run skipped: {SKIP_REASONS.get(status, status)}", run_id=run_id, agent="planner"
+        )
         return {"run_id": run_id, "status": status}
 
     def stop_if_cancelled(**extra: Any) -> dict[str, Any] | None:
@@ -198,7 +200,7 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
             repo.update_run(user_id, run_id, **fields)
         else:
             repo.put_run(user_id, run_id, **fields)
-        repo.write_log(user_id, "trace", f"Run started ({mode})", run_id=run_id)
+        repo.write_log(user_id, "trace", f"Run started ({mode})", run_id=run_id, agent="planner")
         if stopped := stop_if_cancelled():
             status = "cancelled"
             return stopped
@@ -215,6 +217,7 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
                 error_type, error = classify_error(e)
                 focus_step.update(outcome="fallback", error_type=error_type, error=error)
                 focus = _default_focus(mode, [p.symbol for p in facts.positions])
+        repo.write_log(user_id, "trace", "Chose what to research", run_id=run_id, agent="planner")
         if stopped := stop_if_cancelled():
             status = "cancelled"
             return stopped
@@ -254,7 +257,7 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
                 tokens=tokens,
                 duration_s=round(time.time() - t0, 1),
             )
-            repo.write_log(user_id, "trace", "Research failed; no trades this run", run_id=run_id)
+            repo.write_log(user_id, "trace", "Research failed; no trades this run", run_id=run_id, agent="planner")
             return {"run_id": run_id, "status": status}
         repo.update_run(user_id, run_id, brief=research.brief.model_dump(), agent="trader")
 
@@ -312,7 +315,7 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
                 tokens=tokens,
                 duration_s=round(time.time() - t0, 1),
             )
-            repo.write_log(user_id, "trace", "Trader failed; see the run for the error", run_id=run_id)
+            repo.write_log(user_id, "trace", "Trader failed; see the run for the error", run_id=run_id, agent="planner")
         return {"run_id": run_id, "status": status}
     except Exception as e:  # noqa: BLE001 - always save a final status
         try:
@@ -335,7 +338,7 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
                 tokens=tokens,
                 duration_s=round(time.time() - t0, 1),
             )
-            repo.write_log(user_id, "trace", f"Run failed in the {stage} step", run_id=run_id)
+            repo.write_log(user_id, "trace", f"Run failed in the {stage} step", run_id=run_id, agent="planner")
         except Exception:  # noqa: BLE001 - the lock is still released below
             log.error("could not save the failed run", exc_info=True)
         return {"run_id": run_id, "status": status}

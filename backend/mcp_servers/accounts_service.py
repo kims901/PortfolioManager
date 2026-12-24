@@ -98,7 +98,9 @@ class AccountsService:
             return TradeResult(ok=False, status="rejected", message=str(e), symbol=sym, side=side)  # type: ignore[arg-type]
 
         verb = "Bought" if side == "buy" else "Sold"
-        self.repo.write_log(self.user_id, "account", f"{verb} {qty} {sym} @ ${trade.price}", run_id=self.run_id)
+        self.repo.write_log(
+            self.user_id, "account", f"{verb} {qty} {sym} @ ${trade.price}", run_id=self.run_id, agent="trader"
+        )
         try:
             self.repo.record_value(
                 self.user_id, portfolio_value(self.repo.get_account(self.user_id), self.prices), reason="trade"
@@ -129,5 +131,7 @@ class AccountsService:
             return StrategyChangeResult(ok=False, message=f"Keep the strategy under {MAX_STRATEGY_CHARS} characters.")
         value = portfolio_value(self.repo.get_account(self.user_id), self.prices)
         version = self.repo.change_strategy(self.user_id, strategy, reason[:500], self.run_id, value)
-        self.repo.write_log(self.user_id, "account", f"Changed strategy (v{version})", run_id=self.run_id)
+        self.repo.write_log(
+            self.user_id, "account", f"Changed strategy (v{version})", run_id=self.run_id, agent="trader"
+        )
         return StrategyChangeResult(ok=True, message="Strategy updated.", version=version)
