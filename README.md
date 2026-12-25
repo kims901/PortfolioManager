@@ -15,6 +15,7 @@ how its trades actually performed.
 - Backend code guide, file by file: [docs/BACKEND_CODE_GUIDE.md](docs/BACKEND_CODE_GUIDE.md)
 - AWS infrastructure and deploy guide, file by file: [docs/AWS_DEPLOY_GUIDE.md](docs/AWS_DEPLOY_GUIDE.md)
 - Docker images guide, file by file: [docs/DOCKER_GUIDE.md](docs/DOCKER_GUIDE.md)
+- Debugging a Run now end to end (call flow, agent coordination, local and AWS): [docs/RUN_NOW_DEBUG_GUIDE.md](docs/RUN_NOW_DEBUG_GUIDE.md)
 - Rules for contributors and AI tools: [CLAUDE.md](CLAUDE.md)
 
 ## Accounts and keys you need
