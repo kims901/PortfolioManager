@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -49,13 +50,23 @@ PLANNER_MODEL = "openai.gpt-6-luna"
 SELECTABLE_MODELS = [m.id for m in MODEL_OPTIONS]
 MODEL_LABELS = {m.id: m.label for m in MODEL_OPTIONS}
 MODEL_PROVIDERS = {m.id: m.provider for m in MODEL_OPTIONS}
-# Premium users (premium in Clerk public metadata, see shared/plans.py) may pick any model. Everyone else:
+# Premium users (premium in Clerk public metadata, see shared/plans.py) may pick any model and are the
+# only users who may set a schedule. Everyone else:
 PREMIUM_ONLY_MODELS = frozenset({"amazon.nova-pro", "openai.gpt-5.5"})  # never for standard users
-STANDARD_SCHEDULE_MODELS = frozenset(  # the only models standard users' scheduled runs may use
-    {"openai.gpt-oss-20b", "openai.gpt-6-luna", "openai.gpt-oss-120b", "openai.gpt-5.6-luna"}
-)
+SCHEDULE_NEEDS_PREMIUM = "Only Premium clients can set the schedule."
 
-INITIAL_BALANCE = "10000"
+INITIAL_BALANCE = "25000"  # default starting cash for new and reset accounts (kept on the account as starting_balance)
+MIN_STARTING_CASH = 1_000  # whole dollars a user may choose when picking a starting style
+MAX_STARTING_CASH = 1_000_000
+LEGACY_INITIAL_BALANCE = "10000"  # accounts created before starting_balance was stored began with this
+
+
+def starting_balance(account: dict[str, Any] | None) -> Decimal:
+    """The cash this account started with, for profit and loss. Older accounts have no field: $10,000."""
+    value = (account or {}).get("starting_balance")
+    return Decimal(str(value)) if value is not None else Decimal(LEGACY_INITIAL_BALANCE)
+
+
 SPREAD = "0.002"
 MAX_TURNS = 20  # lower = fewer tokens per run; a run that needs more turns fails with max_turns
 MAX_FOLLOWUP_RESEARCH = 1
@@ -108,6 +119,10 @@ def load_dotenv_if_local() -> None:
         os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
+# Placeholder shown to users until SUPPORT_PHONE is set (.env locally, the repository variable in AWS).
+DEFAULT_SUPPORT_PHONE = "xxx-xxx-xxxx"
+
+
 @dataclass(frozen=True)
 class Settings:
     region: str = "us-east-1"
@@ -138,16 +153,15 @@ class Settings:
     planner_function: str = "planner"
     researcher_function: str = "researcher"
     trader_function: str = "trader"
+    support_phone: str = DEFAULT_SUPPORT_PHONE  # shown to users when a run fails
 
 
-def allowed_models(settings: Settings, *, premium: bool = False, scheduled: bool = False) -> list[str]:
-    """The models a user may pick: for Run now, or for their schedule when scheduled is true."""
+def allowed_models(settings: Settings, *, premium: bool = False) -> list[str]:
+    """The models a user may pick, for Run now and (premium users only) for their schedule."""
     if not settings.use_many_models:
         return [DEFAULT_MODEL]
     if premium:
         return list(SELECTABLE_MODELS)
-    if scheduled:
-        return [m for m in SELECTABLE_MODELS if m in STANDARD_SCHEDULE_MODELS]
     return [m for m in SELECTABLE_MODELS if m not in PREMIUM_ONLY_MODELS]
 
 
@@ -161,7 +175,7 @@ def user_models(
     applies to Run now for both roles. Anything not allowed for this user and kind of run falls
     back to the default, so removing a premium user takes effect at their next run.
     """
-    allowed = allowed_models(settings, premium=premium, scheduled=scheduled)
+    allowed = allowed_models(settings, premium=premium)
     source = (account.get("schedule") or {}) if scheduled else account
     legacy = None if scheduled else account.get("model")
 
@@ -207,4 +221,5 @@ def get_settings() -> Settings:
         planner_function=os.getenv("PLANNER_FUNCTION", "planner"),
         researcher_function=os.getenv("RESEARCHER_FUNCTION", "researcher"),
         trader_function=os.getenv("TRADER_FUNCTION", "trader"),
+        support_phone=os.getenv("SUPPORT_PHONE", "").strip() or DEFAULT_SUPPORT_PHONE,
     )

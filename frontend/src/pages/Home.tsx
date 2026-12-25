@@ -1,28 +1,104 @@
 // The dashboard: one full-width version of the reference trader panel.
 
-import { ApiError, type Holding } from "../api";
+import { useCallback, useState } from "react";
+import { ApiError, SERVER_UNREACHABLE, type Holding } from "../api";
 import heroPattern from "../assets/hero-pattern.svg";
 import { ActivityLog } from "../components/ActivityLog";
 import { Loading } from "../components/AuthGate";
 import { Heatmap } from "../components/Heatmap";
 import { Icon } from "../components/Icons";
 import { PortfolioChart } from "../components/PortfolioChart";
+import { RunOverlay } from "../components/RunOverlay";
 import { TradesList } from "../components/TradesList";
 import { money, pct, signedMoney, trend } from "../format";
-import { useActivity, usePortfolio, useRunNow, useTrades } from "../hooks";
+import { useActivity, useClearActivity, usePortfolio, useRunNow, useTrades } from "../hooks";
 
 export function RunNowButton() {
   const run = useRunNow();
   const activity = useActivity();
   const active = activity.data?.active_run;
+  const [open, setOpen] = useState(false);
+  const [runId, setRunId] = useState<string | null>(null);
+  const [startPressed, setStartPressed] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const startError = run.isError ? (run.error instanceof ApiError ? run.error.message : SERVER_UNREACHABLE) : null;
+
+  // Run now only opens the window. The run starts when the user presses Start run there.
+  const onClick = () => {
+    run.reset();
+    if (active) {
+      setRunId(active.run_id); // a run is already going: show its agents
+      setStartPressed(true);
+    } else {
+      setRunId(null);
+      setStartPressed(false);
+    }
+    setOpen(true);
+  };
+
+  const onStart = useCallback(() => {
+    setStartPressed(true); // disabled from the first press, so a run starts only once
+    run.mutate(undefined, {
+      onSuccess: (r) => setRunId(r.run_id),
+      onError: () => setStartPressed(false), // nothing started, so Start run can be pressed again
+    });
+  }, [run]);
+
   return (
     <div className="row">
-      <button className="btn btn-primary" disabled={!!active || run.isPending} onClick={() => run.mutate()}>
-        {active ? `Run in progress (${active.status})` : run.isPending ? "Starting…" : "Run now"}
+      <button className="btn btn-primary" onClick={onClick}>
+        {active ? `Run in progress (${active.status})` : "Run now"}
       </button>
-      {run.isError && (
-        <span className="error" role="alert">
-          {run.error instanceof ApiError ? run.error.message : "Could not start the run"}
+      {open && (
+        <RunOverlay
+          runId={runId}
+          starting={run.isPending}
+          startError={startError}
+          onClose={close}
+          onStart={onStart}
+          startPressed={startPressed}
+        />
+      )}
+    </div>
+  );
+}
+
+// "Clear activity" on the Activity panel, with a confirm step: it deletes the stored activity
+// log for good (trades, holdings and run history stay).
+export function ClearActivity() {
+  const clear = useClearActivity();
+  const [confirming, setConfirming] = useState(false);
+  const error = clear.isError ? (clear.error instanceof ApiError ? clear.error.message : SERVER_UNREACHABLE) : null;
+  return (
+    <div className="clear-activity">
+      {confirming ? (
+        <span className="row clear-confirm">
+          <span className="muted">Delete all activity? This can't be undone.</span>
+          <button
+            className="btn btn-danger btn-sm"
+            disabled={clear.isPending}
+            onClick={() => clear.mutate(undefined, { onSuccess: () => setConfirming(false) })}
+          >
+            {clear.isPending ? "Clearing…" : "Clear"}
+          </button>
+          <button className="btn btn-ghost btn-sm" disabled={clear.isPending} onClick={() => setConfirming(false)}>
+            Keep
+          </button>
+        </span>
+      ) : (
+        <button
+          className="link-button"
+          onClick={() => {
+            clear.reset();
+            setConfirming(true);
+          }}
+        >
+          Clear activity
+        </button>
+      )}
+      {error && (
+        <span className="error clear-error" role="alert">
+          {error}
         </span>
       )}
     </div>
@@ -30,7 +106,6 @@ export function RunNowButton() {
 }
 
 const ALLOC_COLORS = ["var(--alloc-1)", "var(--alloc-2)", "var(--alloc-3)", "var(--alloc-4)", "var(--alloc-5)", "var(--alloc-6)"];
-const STARTING_CASH = 10_000;
 
 function Allocation({ holdings, cash, total }: { holdings: Holding[]; cash: number; total: number }) {
   const rows = [...holdings]
@@ -150,7 +225,7 @@ export function Home() {
             <span className="pill" data-tone={t}>
               {pct(p.total_return_pct)}
             </span>
-            <span>since the start, from {money(STARTING_CASH)} of simulated cash</span>
+            <span>since the start, from {money(p.starting_cash ?? 25_000)} of simulated cash</span>
           </div>
         </div>
         <div className="hero-meta">
@@ -260,7 +335,10 @@ export function Home() {
           <TradesList trades={trades.data ?? []} />
         </section>
         <section className="card" aria-label="Activity">
-          <h2>Activity</h2>
+          <div className="card-head">
+            <h2>Activity</h2>
+            {(activity.data?.logs.length ?? 0) > 0 && <ClearActivity />}
+          </div>
           <ActivityLog rows={activity.data?.logs ?? []} />
         </section>
       </div>

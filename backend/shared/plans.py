@@ -34,12 +34,16 @@ def is_premium(user: Principal) -> bool:
     return user.premium
 
 
-def premium_for_run(user_id: str, clerk: Any = None) -> bool:
-    """For the Planner, which has no session token."""
+def premium_status_for_run(user_id: str, clerk: Any = None) -> bool | None:
+    """For the Planner, which has no session token. None means Clerk couldn't say."""
     from backend.shared.clerk import ClerkClient
 
-    result = (clerk or ClerkClient()).premium(user_id)
+    result: bool | None = (clerk or ClerkClient()).premium(user_id)
     if result is None:
         log.warning("premium status unavailable; running as a standard user", extra={"stage": "models"})
-        return False
     return result
+
+
+def premium_for_run(user_id: str, clerk: Any = None) -> bool:
+    """Like premium_status_for_run, but an unknown status counts as standard."""
+    return premium_status_for_run(user_id, clerk) is True

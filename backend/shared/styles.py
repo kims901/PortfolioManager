@@ -63,4 +63,6 @@ STYLES: dict[str, dict[str, str]] = {
 
 
 def style_list() -> list[dict[str, str]]:
-    return [{"id": k, "label": v["label"], "summary": v["summary"]} for k, v in STYLES.items()]
+    return [
+        {"id": k, "label": v["label"], "summary": v["summary"], "strategy": v["strategy"]} for k, v in STYLES.items()
+    ]

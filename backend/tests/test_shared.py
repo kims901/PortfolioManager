@@ -60,10 +60,22 @@ def test_performance_facts_are_calculated_in_code(repo, prices, onboarded):
     assert realized_aapl == Decimal("439.12") - Decimal("400.80")  # 4 x 109.78 minus 4 x 100.20
     assert Decimal(facts.realized_by_symbol["MSFT"]) < 0
     value = Decimal(facts.portfolio_value)
-    assert facts.total_return_pct == str(((value - 10000) / 10000 * 100).quantize(Decimal("0.01")))
+    assert facts.starting_balance == "25000"
+    assert facts.total_return_pct == str(((value - 25000) / 25000 * 100).quantize(Decimal("0.01")))
     assert facts.return_since_strategy_change_pct == "0.00"  # value unchanged since the change
     text = facts_text(facts)
     assert "Win rate on closed trades: 50.0%" in text and "cut the loss" in text
+    assert "(started at $25000)" in text
+
+
+def test_older_accounts_keep_their_10000_start(repo, prices, onboarded):
+    from backend.shared.config import starting_balance
+
+    repo.accounts.update_item(Key={"user_id": onboarded}, UpdateExpression="REMOVE starting_balance")
+    account = repo.get_account(onboarded)
+    assert starting_balance(account) == Decimal("10000")
+    facts = performance_facts(repo, onboarded, prices)
+    assert facts.starting_balance == "10000"
 
 
 # ---------------------------------------------------------------- locks and limits

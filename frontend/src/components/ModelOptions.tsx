@@ -18,7 +18,7 @@ export function ModelOptions({ models }: { models: ModelChoice[] }) {
       {groups.map((g) => {
         const options = g.models.map((m) => {
           const locked = m.allowed === false;
-          const note = locked ? (m.premium_only ? " (Premium)" : " (Run now only)") : "";
+          const note = locked ? (m.premium_only ? " (Premium)" : " (not available)") : "";
           return (
             <option key={m.id} value={m.id} disabled={locked}>
               {m.label}

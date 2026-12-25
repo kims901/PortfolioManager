@@ -16,6 +16,7 @@ from typing import Any
 
 from agents import Agent, ModelSettings
 
+from backend.agents.cancel import CancelHooks, RunCancelled
 from backend.agents.common import (
     classify_error,
     resolve_model,
@@ -84,10 +85,14 @@ async def _research(
                 req.request,
                 run_config(f"research-{req.purpose}", req.user_id, req.run_id),
                 timeout_s,
+                CancelHooks(repo, req.user_id, req.run_id),
             )
             tokens = total_tokens(result)
             brief = result.final_output_as(ResearchBrief)
         return ResearchResponse(ok=True, brief=brief, duration_s=round(time.monotonic() - started, 1), tokens=tokens)
+    except RunCancelled:
+        error_type, error = "cancelled", "the run was cancelled"
+        log.info("research stopped: the run was cancelled")
     except TimeoutError:
         error_type, error = "timeout", f"research timed out after {int(timeout_s)} s"
         log.warning("research timed out", extra={"error_type": error_type, "timeout_s": int(timeout_s)})

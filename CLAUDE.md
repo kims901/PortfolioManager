@@ -1,7 +1,7 @@
 # Portfolio Manager
 
 A multi-user web app where each signed-in user has **one** AI trader that researches the
-market and manages a **simulated** $10,000 portfolio. Paper trading only: the app never
+market and manages a **simulated** portfolio ($25,000 by default; the user may pick $1,000 to $1,000,000 with their starting style). Paper trading only: the app never
 connects to a broker or places real orders.
 
 Stack: React + Vite + TypeScript (frontend), FastAPI on Lambda via Mangum (API), OpenAI
@@ -55,8 +55,9 @@ cd frontend && npm run dev                      # site on :5173, proxies /api to
 - Frontend: TanStack Query for data, polling rules in `src/hooks.ts`; reuse the CSS
   variables in `styles.css` for both themes.
 - Tests mock AWS (moto), Clerk, LLMs (`agents.testing.ScriptedModel`, or a stub Bedrock client) and prices.
-- Premium: `PREMIUM_ONLY_MODELS` and `STANDARD_SCHEDULE_MODELS` (`shared/config.py`) decide who may pick
-  which model; premium is `{"premium": true}` in the user's Clerk public metadata (`shared/plans.py`):
+- Premium: only premium users may set a schedule (`PUT /api/schedule` returns 403 otherwise, and the
+  Planner skips a scheduled run for a user Clerk says isn't premium and pauses their schedule);
+  `PREMIUM_ONLY_MODELS` (`shared/config.py`) lists the models only they may pick; premium is `{"premium": true}` in the user's Clerk public metadata (`shared/plans.py`):
   the API reads the token's `premium` claim, the Planner asks Clerk's API per run.
 - Models: add or change one in `MODEL_OPTIONS` (`shared/config.py`) and keep the
   `BedrockModels` IAM statement in `infra/backend.yaml` matching its Bedrock ID.
@@ -66,8 +67,10 @@ cd frontend && npm run dev                      # site on :5173, proxies /api to
 - The verified Clerk user ID (`sub` of the token) is the key for accounts, trades,
   history, strategies, runs, logs, limits, memory and schedules. No trader names.
 - First sign-in creates the account with a conditional write (exactly one, even under
-  simultaneous requests). The user picks a starting style once; after that only the
-  trader changes the strategy, through `change_strategy` (with a required reason).
+  simultaneous requests). The user picks a starting style once; after that the
+  trader changes the strategy through `change_strategy` (with a required reason), and the user can
+  rewrite it on the Strategy page (`PUT /api/strategy`, refused while a run works). Each change is
+  a new version with its source: `user` (starting style), `trader` or `user_edit`.
 
 ## Agent design principle
 
@@ -78,6 +81,8 @@ is not needed (market hours, locks, limits, mode, performance numbers, status). 
 pass each other short, validated Pydantic objects, not conversations.
 
 - Planner: code does everything except choosing the research focus (one small LLM call).
+- Strategy guardrails (`shared/strategy_guard.py`): a strategy the user edits passes code checks and
+  one Amazon Nova 2 Lite call before it is saved; if the model can't answer, nothing is saved.
 - Researcher: Fetch, Tavily (`tavily_search` only), Memory. Returns a `ResearchBrief`.
 - Trader: Accounts, Push, Market Data, plus the `Researcher` tool (max 1 follow-up, `MAX_FOLLOWUP_RESEARCH`).
 

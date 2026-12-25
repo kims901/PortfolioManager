@@ -8,9 +8,11 @@ import {
   type Activity,
   type Portfolio,
   type Run,
+  type RunEvent,
   type ScheduleConfig,
   type ScheduleResponse,
   type StrategyResponse,
+  type StyleOption,
   type Trade,
   type UserSettings,
 } from "./api";
@@ -53,6 +55,25 @@ export function useStrategy() {
   return useQuery({ queryKey: ["strategy"], queryFn: () => api<StrategyResponse>("/api/strategy") });
 }
 
+export function useStyles(enabled = true) {
+  const api = useApi();
+  return useQuery({ queryKey: ["styles"], queryFn: () => api<StyleOption[]>("/api/styles"), enabled });
+}
+
+// The user rewrites the strategy; the trader follows the new version from the next run.
+export function useEditStrategy() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { strategy: string; note: string }) =>
+      api<{ version: number }>("/api/strategy", { method: "PUT", body: JSON.stringify(body) }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["strategy"] });
+      void qc.invalidateQueries({ queryKey: ["activity"] });
+    },
+  });
+}
+
 export function useSchedule() {
   const api = useApi();
   return useQuery({ queryKey: ["schedule"], queryFn: () => api<ScheduleResponse>("/api/schedule") });
@@ -65,6 +86,48 @@ export function useRuns() {
     queryKey: ["runs"],
     queryFn: () => api<Run[]>("/api/runs?limit=20"),
     refetchInterval: activity.data?.active_run ? ACTIVITY_POLL_MS : false,
+    refetchIntervalInBackground: false,
+  });
+}
+
+// A run is over once its status is anything but queued or running.
+export function isRunOver(status: string | undefined): boolean {
+  return !!status && status !== "queued" && status !== "running";
+}
+
+export const RUN_POLL_MS = 2_000;
+
+// One run, polled every 2 s until it ends (for the Run now overlay). When it ends, the
+// dashboard's data is refreshed so new trades and the new value show at once.
+export function useRun(runId: string | null) {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useQuery({
+    queryKey: ["run", runId],
+    enabled: !!runId,
+    queryFn: async () => {
+      const run = await api<Run>(`/api/runs/${encodeURIComponent(runId ?? "")}`);
+      if (isRunOver(run.status)) {
+        for (const key of ["activity", "runs", "portfolio", "trades", "strategy", "run-events"]) {
+          void qc.invalidateQueries({ queryKey: [key] });
+        }
+      }
+      return run;
+    },
+    refetchInterval: (query) => (isRunOver(query.state.data?.status) ? false : RUN_POLL_MS),
+    refetchIntervalInBackground: false,
+  });
+}
+
+// What each agent of a run has done so far, polled with the run while it works.
+export function useRunEvents(runId: string | null, live: boolean) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["run-events", runId],
+    enabled: !!runId,
+    queryFn: async () =>
+      (await api<{ events?: RunEvent[] }>(`/api/runs/${encodeURIComponent(runId ?? "")}/events`)).events ?? [],
+    refetchInterval: live ? RUN_POLL_MS : false,
     refetchIntervalInBackground: false,
   });
 }
@@ -83,6 +146,31 @@ export function useRunNow() {
       void qc.invalidateQueries({ queryKey: ["activity"] });
       void qc.invalidateQueries({ queryKey: ["runs"] });
       void qc.invalidateQueries({ queryKey: ["portfolio"] });
+    },
+  });
+}
+
+export function useCancelRun() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (runId: string) => api<Run>(`/api/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" }),
+    onSuccess: (run) => {
+      qc.setQueryData(["run", run.run_id], run);
+      for (const key of ["activity", "runs", "portfolio", "trades"]) void qc.invalidateQueries({ queryKey: [key] });
+    },
+  });
+}
+
+// Deletes the user's activity log (not trades, holdings or runs).
+export function useClearActivity() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<{ cleared: boolean }>("/api/activity", { method: "DELETE" }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["activity"] });
+      void qc.invalidateQueries({ queryKey: ["run-events"] });
     },
   });
 }

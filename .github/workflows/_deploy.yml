@@ -203,6 +203,7 @@ jobs:
           API_IMAGE: ${{ steps.images.outputs.api }}
           AGENTS_IMAGE: ${{ steps.images.outputs.agents }}
           ISSUER: ${{ steps.clerk.outputs.issuer }}
+          SUPPORT_PHONE: ${{ vars.SUPPORT_PHONE }}
         run: |
           set -euo pipefail
           parties() {
@@ -227,6 +228,7 @@ jobs:
               --param "AgentReservedConcurrency=${AGENT_RESERVED_CONCURRENCY}" \
               --param "LogRetentionDays=${LOG_RETENTION_DAYS}" \
               --param "AlarmEmail=${ALARM_EMAIL}" \
+              --param "SupportPhone=${SUPPORT_PHONE}" \
               --param "MonthlyBudgetUsd=${MONTHLY_BUDGET_USD}"
           }
           before="$(parties)"

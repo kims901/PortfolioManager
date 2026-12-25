@@ -85,6 +85,11 @@ def _client(timeout_s: float | None) -> Any:
     return bedrock_client(settings.bedrock_region, profile, int(timeout_s or MODEL_CALL_TIMEOUT_S))
 
 
+def converse_client(timeout_s: float) -> Any:
+    """A bedrock-runtime client for a single Converse call outside the Agents SDK (strategy_guard)."""
+    return _client(timeout_s)
+
+
 class BedrockConverseModel(Model):
     def __init__(self, option: ModelOption, client: Any | None = None) -> None:
         self.option = option

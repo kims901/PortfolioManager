@@ -148,3 +148,101 @@ def test_failed_research_keeps_its_error_kind(repo, prices, onboarded, planner_m
 
     out = run_planner(PlannerEvent(user_id=onboarded), _deps(repo, ResearchTimesOut()))
     assert repo.get_run(onboarded, out["run_id"])["error_type"] == "timeout"
+
+
+def test_the_run_records_which_agent_is_working(repo, prices, onboarded, planner_model):
+    seen: list[str] = []
+
+    class Watching(FakeLambdas):
+        def __call__(self, function: str, payload: dict[str, Any], timeout: int) -> dict[str, Any]:
+            seen.append(repo.get_run(onboarded, payload["run_id"])["agent"])
+            return super().__call__(function, payload, timeout)
+
+    out = run_planner(PlannerEvent(user_id=onboarded), _deps(repo, Watching()))
+    assert seen == ["researcher", "trader"]
+    assert repo.get_run(onboarded, out["run_id"])["agent"] == "trader"
+
+
+def test_a_failed_run_keeps_the_agent_that_failed(repo, prices, onboarded, planner_model):
+    out = run_planner(PlannerEvent(user_id=onboarded), _deps(repo, FakeLambdas(research_ok=False)))
+    assert repo.get_run(onboarded, out["run_id"])["agent"] == "researcher"
+    out = run_planner(PlannerEvent(user_id=onboarded), _deps(repo, FakeLambdas(trader_ok=False)))
+    assert repo.get_run(onboarded, out["run_id"])["agent"] == "trader"
+    assert any(row["message"].startswith("Trader failed") for row in repo.read_logs(onboarded, 20))
+
+
+def test_a_skipped_run_says_why_in_the_activity_log(repo, prices, onboarded):
+    run_planner(PlannerEvent(user_id=onboarded), _deps(repo, FakeLambdas(), market_open=False))
+    assert any(row["message"] == "Run skipped: the market is closed" for row in repo.read_logs(onboarded, 20))
+
+
+def _cancel(repo, user_id: str, run_id: str) -> None:
+    repo.update_run(user_id, run_id, status="cancelled", cancel_requested=True)
+
+
+def test_a_run_cancelled_during_research_never_trades(repo, prices, onboarded, planner_model):
+    class CancelDuringResearch(FakeLambdas):
+        def __call__(self, function: str, payload: dict[str, Any], timeout: int) -> dict[str, Any]:
+            if function == get_settings().researcher_function:
+                _cancel(repo, onboarded, payload["run_id"])
+            return super().__call__(function, payload, timeout)
+
+    fake = CancelDuringResearch()
+    out = run_planner(PlannerEvent(user_id=onboarded), _deps(repo, fake))
+    assert out["status"] == "cancelled"
+    assert fake.functions() == [get_settings().researcher_function]  # the trader was never invoked
+    run = repo.get_run(onboarded, out["run_id"])
+    assert run["status"] == "cancelled" and run["agent"] == "researcher"
+    assert repo.get_account(onboarded)["next_mode"] == "trade"
+    assert Locks(repo).holder(onboarded, "run") is None
+
+
+def test_a_run_cancelled_while_queued_does_not_start(repo, prices, onboarded, planner_model):
+    repo.put_run(onboarded, "r-queued", status="queued", trigger="run_now")
+    _cancel(repo, onboarded, "r-queued")
+    fake = FakeLambdas()
+    out = run_planner(PlannerEvent(user_id=onboarded, run_id="r-queued", trigger="run_now"), _deps(repo, fake))
+    assert out["status"] == "cancelled" and fake.calls == []
+
+
+def test_a_run_cancelled_during_trading_keeps_its_status(repo, prices, onboarded, planner_model):
+    class CancelDuringTrade(FakeLambdas):
+        def __call__(self, function: str, payload: dict[str, Any], timeout: int) -> dict[str, Any]:
+            if function == get_settings().trader_function:
+                _cancel(repo, onboarded, payload["run_id"])
+                return {"ok": False, "error": "the run was cancelled", "error_type": "cancelled"}
+            return super().__call__(function, payload, timeout)
+
+    out = run_planner(PlannerEvent(user_id=onboarded), _deps(repo, CancelDuringTrade()))
+    run = repo.get_run(onboarded, out["run_id"])
+    assert out["status"] == run["status"] == "cancelled" and run["agent"] == "trader"
+
+
+def test_scheduled_run_for_a_standard_user_is_skipped_and_the_schedule_paused(repo, prices, onboarded):
+    fake = FakeLambdas()
+    deleted: list[str] = []
+    repo.update_settings(onboarded, schedule={"enabled": True, "kind": "interval", "minutes": 60})
+    deps = _deps(repo, fake)
+    deps.premium = lambda _user: False
+    deps.delete_schedule = deleted.append
+    out = run_planner(PlannerEvent(user_id=onboarded, trigger="schedule"), deps)
+    assert out["status"] == "skipped_not_premium"
+    assert fake.calls == []  # no model or agent call
+    assert deleted == [onboarded]
+    assert repo.get_account(onboarded)["schedule"]["enabled"] is False
+    assert repo.get_run(onboarded, out["run_id"])["error"] == "Only Premium clients can set the schedule."
+
+
+def test_scheduled_run_goes_ahead_when_clerk_cannot_say(repo, prices, onboarded, planner_model):
+    fake = FakeLambdas()
+    deps = _deps(repo, fake)
+    deps.premium = lambda _user: None  # Clerk unreachable: never remove a schedule because of an outage
+    deps.delete_schedule = lambda _user: pytest.fail("the schedule must stay")
+    out = run_planner(PlannerEvent(user_id=onboarded, trigger="schedule"), deps)
+    assert out["status"] == "succeeded"
+
+
+def test_run_now_for_a_standard_user_still_runs(repo, prices, onboarded, planner_model):
+    deps = _deps(repo, FakeLambdas())
+    deps.premium = lambda _user: False
+    assert run_planner(PlannerEvent(user_id=onboarded, trigger="run_now"), deps)["status"] == "succeeded"

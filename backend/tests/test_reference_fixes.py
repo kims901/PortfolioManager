@@ -51,7 +51,7 @@ def test_trade_quantity_must_be_positive_whole_number(repo, prices, onboarded, q
         result = svc.trade(side, "AAPL", qty, "test")
         assert result.ok is False and result.status == "rejected"
     account = repo.get_account(onboarded)
-    assert Decimal(account["balance"]) == Decimal("10000")
+    assert Decimal(account["balance"]) == Decimal("25000")
     assert _positions(account) == {}
     assert repo.list_trades(onboarded) == []
 
@@ -136,7 +136,7 @@ def test_simultaneous_trades_are_not_lost(repo, prices, onboarded):
     positions = _positions(account)
     assert positions["AAPL"].quantity == 3 and positions["MSFT"].quantity == 2
     spent = money(3 * money(Decimal("100.2"))) + money(2 * money(Decimal("200.4")))
-    assert Decimal(account["balance"]) == Decimal("10000") - spent
+    assert Decimal(account["balance"]) == Decimal("25000") - spent
     assert len(repo.list_trades(onboarded)) == 2
 
 

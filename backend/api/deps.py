@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from functools import lru_cache
 
 from fastapi import Depends, Header, HTTPException, Request
@@ -15,6 +16,7 @@ from backend.shared.market_data import PriceService, get_price_service
 from backend.shared.memory_store import MemoryStore
 from backend.shared.observability import setup_logging, user_ref
 from backend.shared.schedules import ScheduleManager
+from backend.shared.strategy_guard import GuardVerdict, check_strategy
 
 log = setup_logging()
 
@@ -43,6 +45,11 @@ def get_verifier() -> TokenVerifier:
 
 def get_prices() -> PriceService:
     return get_price_service()
+
+
+def get_strategy_guard() -> Callable[[str], GuardVerdict]:
+    """Checks a user-written strategy before it is saved (tests replace it)."""
+    return check_strategy
 
 
 def get_schedules() -> ScheduleManager:

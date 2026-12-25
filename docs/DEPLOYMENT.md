@@ -79,6 +79,12 @@ minimum permissions (`contents: read`, plus `id-token: write` only for the deplo
 
 Keep `STACK_PREFIX` as `portfolio-manager`: the deploy role's permissions are scoped to it.
 
+**Support phone number.** When a run fails, users see "Something went wrong with this run. Please
+call support at …" instead of the technical error, which stays in the run record and the logs.
+Keep the real number out of this public repository: set the repository variable `SUPPORT_PHONE`
+(Settings, Secrets and variables, Actions, Variables) and run the deploy, or put
+`SUPPORT_PHONE=` in `.env` locally. Without it, users see the placeholder `xxx-xxx-xxxx`.
+
 ## Amazon Bedrock
 
 The Planner, Researcher and Trader call their models on Amazon Bedrock with the Converse API
@@ -109,13 +115,16 @@ The default model, for new users and the Planner, is OpenAI GPT-6 Luna. Who may 
 | | Run now | Scheduled runs |
 |---|---|---|
 | Premium users | every model | every model |
-| Everyone else | every model except Amazon Nova Pro and OpenAI GPT-5.5 | gpt-oss-20b, GPT-6 Luna, gpt-oss-120b, GPT-5.6 Luna |
+| Everyone else | every model except Amazon Nova Pro and OpenAI GPT-5.5 | no schedule ("Only Premium clients can set the schedule.") |
 
 Settings holds the Run now models and the Schedule page holds the scheduled-run models. The API
 rejects a model the user may not pick (403), the dropdowns show it disabled, and the Planner
 falls back to the default if a saved choice is no longer allowed (for example after someone is
-no longer premium). The lists are `PREMIUM_ONLY_MODELS` and `STANDARD_SCHEDULE_MODELS`
-in `backend/shared/config.py`.
+no longer premium). The list is `PREMIUM_ONLY_MODELS` in `backend/shared/config.py`.
+When Clerk says a user with a schedule is no longer premium, their next scheduled run is skipped
+(`skipped_not_premium`, before any model call), the EventBridge schedule is removed and the saved
+schedule is marked paused, so saving it again as a premium user brings it back. If Clerk can't be
+reached, the run goes ahead as a standard user's and the schedule stays.
 
 Premium users are marked in Clerk: in the Clerk dashboard, open **Users**, pick the user, and
 under **Metadata**, set **Public** metadata to `{"premium": true}` (remove it, or set `false`, to

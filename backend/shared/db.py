@@ -24,6 +24,7 @@ from backend.shared.config import (
     SPREAD,
     Settings,
     get_settings,
+    starting_balance,
 )
 from backend.shared.models import Position, Trade
 from backend.shared.money import iso, money, price, utc_now
@@ -98,6 +99,7 @@ class Repository:
                 Item={
                     "user_id": user_id,
                     "balance": Decimal(INITIAL_BALANCE),
+                    "starting_balance": Decimal(INITIAL_BALANCE),
                     "holdings": {},
                     "version": 0,
                     "next_mode": "trade",
@@ -147,9 +149,14 @@ class Repository:
             ConditionExpression="attribute_exists(user_id)",
         )
 
-    def onboard(self, user_id: str, style: str, strategy: str) -> bool:
-        """Set the starting style once. Returns False if the user already picked one."""
+    def onboard(self, user_id: str, style: str, strategy: str, starting_cash: Decimal | None = None) -> bool:
+        """Set the starting style once. Returns False if the user already picked one.
+
+        ``starting_cash`` replaces the account's cash and starting balance at the same moment. That
+        is only safe before onboarding, when the account can hold nothing yet (runs skip until a
+        style is picked), and the condition below checks that it holds nothing."""
         now = iso()
+        start = starting_cash if starting_cash is not None else starting_balance(self.find_account(user_id))
         try:
             self.client.transact_write_items(
                 TransactItems=[
@@ -159,9 +166,11 @@ class Repository:
                             "Key": {"user_id": user_id},
                             "UpdateExpression": (
                                 "SET onboarded = :t, #st = :style, strategy = :s, strategy_version = :one, "
-                                "updated_at = :now"
+                                "balance = :b, starting_balance = :b, version = version + :one, updated_at = :now"
                             ),
-                            "ConditionExpression": "attribute_exists(user_id) AND onboarded = :f",
+                            "ConditionExpression": (
+                                "attribute_exists(user_id) AND onboarded = :f AND size(holdings) = :zero"
+                            ),
                             "ExpressionAttributeNames": {"#st": "style"},
                             "ExpressionAttributeValues": {
                                 ":t": True,
@@ -169,6 +178,8 @@ class Repository:
                                 ":style": style,
                                 ":s": strategy,
                                 ":one": 1,
+                                ":zero": 0,
+                                ":b": start,
                                 ":now": now,
                             },
                         }
@@ -183,7 +194,7 @@ class Repository:
                                 "reason": f"Starting style chosen by the user: {style}",
                                 "run_id": None,
                                 "created_at": now,
-                                "portfolio_value": Decimal(INITIAL_BALANCE),
+                                "portfolio_value": start,
                                 "source": "user",
                             },
                         }
@@ -344,8 +355,16 @@ class Repository:
     # ------------------------------------------------------------------ strategy
 
     def change_strategy(
-        self, user_id: str, strategy: str, reason: str, run_id: str | None, portfolio_value: Decimal
+        self,
+        user_id: str,
+        strategy: str,
+        reason: str,
+        run_id: str | None,
+        portfolio_value: Decimal,
+        source: str = "trader",
     ) -> int:
+        """Save a new strategy version. ``source`` is "trader" (the change_strategy tool) or
+        "user_edit" (the user on the Strategy page); "user" marks the starting style."""
         for _ in range(5):
             account = self.get_account(user_id)
             current = int(account.get("strategy_version") or 0)
@@ -378,7 +397,7 @@ class Repository:
                                     "run_id": run_id,
                                     "created_at": now,
                                     "portfolio_value": money(portfolio_value),
-                                    "source": "trader",
+                                    "source": source,
                                 },
                                 "ConditionExpression": "attribute_not_exists(version)",
                             }
@@ -453,19 +472,46 @@ class Repository:
 
     # ------------------------------------------------------------------ logs
 
-    def write_log(self, user_id: str, kind: str, message: str, run_id: str | None = None) -> None:
+    def write_log(
+        self,
+        user_id: str,
+        kind: str,
+        message: str,
+        run_id: str | None = None,
+        agent: str | None = None,
+        tool: str | None = None,
+        phase: str | None = None,
+    ) -> None:
+        """One activity line. ``agent`` (planner, researcher, trader), ``tool`` (a tool's name, never
+        its arguments) and ``phase`` (start or end) let the Run now window show each agent's work."""
         now = iso()
-        self.logs.put_item(
-            Item={
-                "user_id": user_id,
-                "sk": f"{now}#{secrets.token_hex(3)}",
-                "datetime": now,
-                "type": kind[:20],
-                "message": message[:500],
-                "run_id": run_id,
-                "ttl": int(time.time()) + LOG_TTL_DAYS * 86400,
-            }
-        )
+        item: dict[str, Any] = {
+            "user_id": user_id,
+            "sk": f"{now}#{secrets.token_hex(3)}",
+            "datetime": now,
+            "type": kind[:20],
+            "message": message[:500],
+            "run_id": run_id,
+            "ttl": int(time.time()) + LOG_TTL_DAYS * 86400,
+        }
+        extra = {"agent": agent, "tool": tool[:80] if tool else None, "phase": phase}
+        item.update({k: v for k, v in extra.items() if v})
+        self.logs.put_item(Item=item)
+
+    def read_run_logs(self, user_id: str, run_id: str, since: str, limit: int = 400) -> list[dict[str, Any]]:
+        """The activity lines of one run, oldest first, written at or after ``since`` (the run's start)."""
+        rows: list[dict[str, Any]] = []
+        kwargs: dict[str, Any] = {
+            "KeyConditionExpression": Key("user_id").eq(user_id) & Key("sk").gte(since),
+            "ScanIndexForward": True,
+        }
+        while len(rows) < limit:
+            resp = self.logs.query(**kwargs)
+            rows.extend(r for r in resp.get("Items", []) if r.get("run_id") == run_id)
+            if "LastEvaluatedKey" not in resp:
+                break
+            kwargs["ExclusiveStartKey"] = resp["LastEvaluatedKey"]
+        return rows[:limit]
 
     def read_logs(self, user_id: str, last_n: int = 40) -> list[dict[str, Any]]:
         resp = self.logs.query(KeyConditionExpression=Key("user_id").eq(user_id), ScanIndexForward=False, Limit=last_n)
@@ -490,8 +536,13 @@ class Repository:
                     continue
                 batch.delete_item(Key={"user_id": user_id, sort_key: item[sort_key]})
 
+    def clear_logs(self, user_id: str) -> None:
+        """Delete the user's activity log only; trades, holdings, history, strategies and runs stay."""
+        self._delete_partition(self.logs, user_id, "sk")
+
     def reset_account(self, user_id: str) -> None:
-        """Back to $10,000 with no holdings, trades, history or strategy; style picked again."""
+        """Back to the starting cash (INITIAL_BALANCE, $25,000) with no holdings, trades, history or
+        strategy; style picked again. A reset also moves an older $10,000 account to the new amount."""
         for table, sk in (
             (self.trades, "sk"),
             (self.history, "ts"),
@@ -503,8 +554,8 @@ class Repository:
         self.accounts.update_item(
             Key={"user_id": user_id},
             UpdateExpression=(
-                "SET balance = :b, holdings = :h, version = version + :one, next_mode = :m, onboarded = :f, "
-                "#st = :null, strategy = :e, strategy_version = :zero, latest_appraisal = :e, "
+                "SET balance = :b, starting_balance = :b, holdings = :h, version = version + :one, next_mode = :m, "
+                "onboarded = :f, #st = :null, strategy = :e, strategy_version = :zero, latest_appraisal = :e, "
                 "latest_run_id = :null, updated_at = :now"
             ),
             ConditionExpression="attribute_exists(user_id)",

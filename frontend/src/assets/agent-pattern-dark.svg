@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="260" height="260" viewBox="0 0 260 260">
+<!-- Background tile of agent icons for the signed-in pages (Portfolio Manager). Original line art. -->
+<g fill="none" stroke="#9aa8bd" stroke-opacity="0.12" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+<!-- robot head -->
+<g transform="translate(28 30)">
+  <rect x="0" y="8" width="34" height="26" rx="7"/>
+  <path d="M17 8V1"/><circle cx="17" cy="0" r="2"/>
+  <circle cx="10" cy="20" r="3"/><circle cx="24" cy="20" r="3"/>
+  <path d="M11 28h12"/><path d="M-4 18v6M38 18v6"/>
+</g>
+<!-- network of agents -->
+<g transform="translate(150 24)">
+  <circle cx="6" cy="6" r="5"/><circle cx="46" cy="12" r="5"/><circle cx="24" cy="40" r="5"/><circle cx="58" cy="46" r="4"/>
+  <path d="M11 7l30 4M9 10l12 26M43 16L27 36M29 41l25 4"/>
+</g>
+<!-- magnifier over lines -->
+<g transform="translate(96 108)">
+  <path d="M0 4h26M0 14h34M0 24h22"/>
+  <circle cx="30" cy="22" r="10"/><path d="M37 29l9 9"/>
+</g>
+<!-- candlestick chart -->
+<g transform="translate(190 120)">
+  <path d="M6 4v32M22 10v30M38 0v26"/>
+  <rect x="2" y="12" width="8" height="14" rx="1.5"/><rect x="18" y="18" width="8" height="14" rx="1.5"/><rect x="34" y="6" width="8" height="12" rx="1.5"/>
+  <path d="M-4 44h52"/>
+</g>
+<!-- flag on a route -->
+<g transform="translate(22 150)">
+  <path d="M0 40c10-14 22 4 34-10" stroke-dasharray="3 5"/>
+  <path d="M38 34V4"/><path d="M38 4l16 6-16 6"/>
+</g>
+<!-- sparkle (thinking) -->
+<g transform="translate(120 196)">
+  <path d="M12 0v24M0 12h24M4 4l16 16M20 4L4 20" stroke-width="1.2"/>
+</g>
+<!-- globe -->
+<g transform="translate(206 210)">
+  <circle cx="14" cy="14" r="14"/><ellipse cx="14" cy="14" rx="6" ry="14"/><path d="M0 14h28"/>
+</g>
+</g>
+</svg>

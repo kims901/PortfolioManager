@@ -36,7 +36,7 @@ const FEATURES = [
   {
     icon: Icon.shield,
     title: "Paper trading only",
-    text: "It starts with $10,000 of simulated money. It never connects to a broker and never places a real order.",
+    text: "It starts with $25,000 of simulated money. It never connects to a broker and never places a real order.",
   },
 ];
 
@@ -73,7 +73,7 @@ export function Landing() {
               Your own AI trader that <em>learns from every trade</em>
             </h1>
             <p className="lead">
-              It researches the market, manages a <strong>simulated</strong> $10,000 portfolio and explains every
+              It researches the market, manages a <strong>simulated</strong> $25,000 portfolio and explains every
               decision. Then it studies its own results and sharpens its strategy over time.
             </p>
             <div className="row">
@@ -86,7 +86,7 @@ export function Landing() {
             </div>
             <div className="hero-proof">
               <div>
-                <strong>$10,000</strong>
+                <strong>$25,000</strong>
                 <span>simulated starting cash</span>
               </div>
               <div>
@@ -152,7 +152,7 @@ export function Landing() {
 
         <section className="cta-band" aria-label="Get started">
           <div>
-            <h2>Start with $10,000 of simulated money</h2>
+            <h2>Start with $25,000 of simulated money</h2>
             <p>Pick a starting style and watch your trader work. You can reset it any time.</p>
           </div>
           <Link className="btn btn-primary btn-lg" to="/signup">

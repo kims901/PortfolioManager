@@ -1,7 +1,7 @@
 # Portfolio Manager
 
 Each signed-in user gets **one AI trader** that researches the market and manages a
-**simulated** $10,000 portfolio. It records a written rationale for every trade, alternates
+**simulated** portfolio ($25,000 unless the user picks another starting amount). It records a written rationale for every trade, alternates
 between looking for new opportunities and rebalancing, and rewrites its own strategy based on
 how its trades actually performed.
 
@@ -142,13 +142,12 @@ Changing a secret and re-running the deploy updates it in AWS Systems Manager Pa
    message in the playground. Until then, runs with those models fail with `model_auth`.
 7. **Mark premium users in Clerk.** In the Clerk dashboard: **Users**, pick the user,
    **Metadata**, **Public**, set `{"premium": true}`, Save. It applies within about a minute.
-   Premium users may pick Amazon Nova Pro and OpenAI GPT-5.5, and any model for scheduled runs;
-   everyone else's scheduled runs use the four lowest-cost models.
+   Only premium users may set a schedule, and only they may pick Amazon Nova Pro and OpenAI GPT-5.5.
 8. Optional, recommended: copy the `GitHubDeployRoleArn` from the job summary into a repository
    **variable** named `AWS_DEPLOY_ROLE_ARN`. Later deploys use short-lived OIDC credentials, and
    you can delete the two AWS key secrets.
 
-Then sign up, pick a starting style, turn on the schedule, click **Run now**, and watch the
+Then sign up, pick a starting style, turn on the schedule, click **Run now** and then **Start run**, and watch the
 activity log, trades with rationale, and strategy changes.
 
 Later pushes to `main` update everything with no manual steps. On a new AWS account, choose
@@ -203,7 +202,7 @@ budget alert, and `DAILY_RUN_CAP` to bound model spend per user.
 | Lambda reports image or architecture errors | `LambdaArchitecture` in `infra/backend.yaml` decides the image platform; both must match |
 | "ReservedConcurrentExecutions" errors | Leave `AGENT_RESERVED_CONCURRENCY` at 0 on new AWS accounts |
 | Sign-in works but every API call returns 401 | The Clerk JWT template exists (the deploy creates it; locally, run the command under **Set up Clerk once**), the site URL is in the API's allowed origins (the deploy sets it), and the frontend was built with the same Clerk instance as `CLERK_SECRET_KEY` |
-| Runs say "skipped_market_closed" | Expected outside NYSE hours with live prices. Set `RUN_EVEN_WHEN_MARKET_IS_CLOSED` to true to run anyway |
+| Runs say "skipped_market_closed", or Run now says the market is closed | Expected outside NYSE hours and on holidays with live prices (`MASSIVE_API_KEY` set). Set `RUN_EVEN_WHEN_MARKET_IS_CLOSED` to true, or leave `MASSIVE_API_KEY` empty locally for simulated prices, to run anyway |
 | Runs say "research_failed" | Check the Tavily key and quota. No trades happen when the first research fails, by design |
 | Runs fail with `model_auth` | For an OpenAI GPT model, do the one-time Bedrock console step (step 6 above). Otherwise check the Lambda role's `BedrockModels` permission, or locally the AWS profile in `BEDROCK_AWS_PROFILE` |
 | A premium user still sees models marked Premium | Check `{"premium": true}` in their Clerk public metadata, and that the JWT template has the `premium` claim (the deploy sets it; locally, run the command under **Set up Clerk once** again). It applies within about a minute |
