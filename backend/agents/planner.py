@@ -204,7 +204,12 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
         return record("skipped_locked", error="Another run for this user is in progress.")
 
     status = "failed"
-    mode: Mode = "rebalance" if account.get("next_mode") == "rebalance" else "trade"
+    # Run now may pick the mode for this one run; otherwise (and always for scheduled runs) it is
+    # the account's next_mode. The flip after a successful run goes from the mode that ran.
+    if event.mode and event.trigger != "schedule":
+        mode: Mode = event.mode
+    else:
+        mode = "rebalance" if account.get("next_mode") == "rebalance" else "trade"
     # Scheduled runs use the schedule's models.
     scheduled = event.trigger == "schedule"
     model, researcher_model = user_models(account, settings, premium=premium is True, scheduled=scheduled)
@@ -394,7 +399,7 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
 
 def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
     started = time.time()
-    keys = ("user_id", "trigger", "run_id", "parent_span_id")
+    keys = ("user_id", "trigger", "run_id", "parent_span_id", "mode")
     parsed = PlannerEvent.model_validate({k: event.get(k) for k in keys if event.get(k)})
     repo = Repository()
     setup_tracing(repo)

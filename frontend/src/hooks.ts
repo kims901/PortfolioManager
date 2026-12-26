@@ -9,6 +9,7 @@ import {
   type Portfolio,
   type Run,
   type RunEvent,
+  type RunMode,
   type ScheduleConfig,
   type ScheduleResponse,
   type StrategyResponse,
@@ -141,7 +142,12 @@ export function useRunNow() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => api<{ run_id: string; status: string }>("/api/runs", { method: "POST" }),
+    // The mode applies to this run only; left out, the run uses the account's next mode.
+    mutationFn: (mode?: RunMode) =>
+      api<{ run_id: string; status: string }>("/api/runs", {
+        method: "POST",
+        ...(mode ? { body: JSON.stringify({ mode }) } : {}),
+      }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["activity"] });
       void qc.invalidateQueries({ queryKey: ["runs"] });

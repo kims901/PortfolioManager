@@ -1,7 +1,7 @@
 // The dashboard: one full-width version of the reference trader panel.
 
 import { useCallback, useState } from "react";
-import { ApiError, SERVER_UNREACHABLE, type Holding } from "../api";
+import { ApiError, SERVER_UNREACHABLE, type Holding, type RunMode } from "../api";
 import heroPattern from "../assets/hero-pattern.svg";
 import { ActivityLog } from "../components/ActivityLog";
 import { Loading } from "../components/AuthGate";
@@ -17,6 +17,8 @@ export function RunNowButton() {
   const run = useRunNow();
   const activity = useActivity();
   const active = activity.data?.active_run;
+  const nextMode: RunMode = usePortfolio().data?.next_mode === "rebalance" ? "rebalance" : "trade";
+  const [mode, setMode] = useState<RunMode | null>(null); // the user's switch; null means the next mode
   const [open, setOpen] = useState(false);
   const [runId, setRunId] = useState<string | null>(null);
   const [startPressed, setStartPressed] = useState(false);
@@ -33,16 +35,18 @@ export function RunNowButton() {
       setRunId(null);
       setStartPressed(false);
     }
+    setMode(null); // each time the window opens, the next mode is picked again
     setOpen(true);
   };
 
+  const chosenMode = mode ?? nextMode;
   const onStart = useCallback(() => {
     setStartPressed(true); // disabled from the first press, so a run starts only once
-    run.mutate(undefined, {
+    run.mutate(chosenMode, {
       onSuccess: (r) => setRunId(r.run_id),
       onError: () => setStartPressed(false), // nothing started, so Start run can be pressed again
     });
-  }, [run]);
+  }, [run, chosenMode]);
 
   return (
     <div className="row">
@@ -57,6 +61,9 @@ export function RunNowButton() {
           onClose={close}
           onStart={onStart}
           startPressed={startPressed}
+          mode={chosenMode}
+          nextMode={nextMode}
+          onModeChange={setMode}
         />
       )}
     </div>

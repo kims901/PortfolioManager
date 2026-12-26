@@ -59,6 +59,7 @@ from backend.shared.limits import RUN_LOCK_SECONDS, LimitExceeded, Locks, RateLi
 from backend.shared.market_data import PriceService
 from backend.shared.market_hours import is_market_open, next_open
 from backend.shared.memory_store import MemoryStore
+from backend.shared.models import Mode
 from backend.shared.money import iso, money, utc_now
 from backend.shared.observability import emit_metric, log_context, new_span_id, setup_logging
 from backend.shared.plans import is_premium
@@ -400,8 +401,15 @@ def strategy(user: Principal = Depends(current_user), repo: Repository = Depends
 # ----------------------------------------------------------------------------- runs
 
 
+class RunNowBody(BaseModel):
+    # The mode for this run only. Left out, the run uses the account's next_mode. Either way the
+    # account's next_mode flips after a successful run from the mode that ran; the pick is not saved.
+    mode: Mode | None = None
+
+
 @app.post("/api/runs", status_code=202)
 def run_now(
+    body: RunNowBody | None = None,
     user: Principal = Depends(current_user),
     repo: Repository = Depends(get_repo),
     limiter: RateLimiter = Depends(get_limiter),
@@ -424,6 +432,8 @@ def run_now(
     run_id = new_id("r-")
     repo.put_run(user.user_id, run_id, status="queued", trigger="run_now", queued_at=iso())
     payload = {"user_id": user.user_id, "trigger": "run_now", "run_id": run_id}
+    if body and body.mode:
+        payload["mode"] = body.mode
     try:
         with log_context(run_id=run_id):
             invoke_async(settings.planner_function, payload)

@@ -208,6 +208,29 @@ def test_run_now_returns_immediately_with_run_id(client, repo):
     assert client.get("/api/activity", headers=auth()).json()["active_run"]["run_id"] == run_id
 
 
+def test_run_now_passes_a_picked_mode_for_this_run_only(client, repo):
+    onboard(client)
+    with mock.patch.object(app_module, "invoke_async") as invoke:
+        r = client.post("/api/runs", headers=auth(), json={"mode": "rebalance"})
+        assert r.status_code == 202
+        payload = invoke.call_args.args[1]
+        assert payload == {
+            "user_id": "user_alice",
+            "trigger": "run_now",
+            "run_id": r.json()["run_id"],
+            "mode": "rebalance",
+        }
+    # Picking a mode does not change the account's next mode.
+    assert client.get("/api/portfolio", headers=auth()).json()["next_mode"] == "trade"
+
+
+def test_run_now_refuses_an_unknown_mode(client, repo):
+    onboard(client)
+    with mock.patch.object(app_module, "invoke_async") as invoke:
+        assert client.post("/api/runs", headers=auth(), json={"mode": "yolo"}).status_code == 422
+        invoke.assert_not_called()
+
+
 def test_run_now_says_when_the_market_is_closed(client, repo, prices):
     onboard(client)
     prices.source = "massive"  # live prices: NYSE hours apply

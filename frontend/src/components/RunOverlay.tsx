@@ -5,7 +5,7 @@
 // the agent's live activity (AgentFeed, from GET /api/runs/{id}/events).
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ApiError, SERVER_UNREACHABLE, type AgentId, type Run } from "../api";
+import { ApiError, SERVER_UNREACHABLE, type AgentId, type Run, type RunMode } from "../api";
 import { isRunOver, useCancelRun, useRun, useRunEvents, useSettings } from "../hooks";
 import { AgentArt } from "./AgentArt";
 import { AgentFeed, agentActivity } from "./AgentFeed";
@@ -27,6 +27,51 @@ const STATE_LABELS: Record<AgentState, [string, string]> = {
   skipped: ["Skipped", ""],
   cancelled: ["Cancelled", "warn"],
 };
+
+const MODES: { id: RunMode; name: string; hint: string }[] = [
+  { id: "trade", name: "Trade", hint: "Looks for new opportunities that fit the strategy." },
+  { id: "rebalance", name: "Rebalance", hint: "Reviews the holdings and adjusts them to the strategy." },
+];
+
+// Before Start run: the account's next mode is picked, and the user can switch it for this run.
+// The choice is not saved; after a good run the next mode switches from the mode that ran.
+function ModeSwitch({
+  mode,
+  nextMode,
+  onChange,
+}: {
+  mode: RunMode;
+  nextMode: RunMode;
+  onChange: (mode: RunMode) => void;
+}) {
+  const picked = MODES.find((m) => m.id === mode) ?? MODES[0];
+  return (
+    <div className="run-mode">
+      <span className="label" id="run-mode-label">
+        Mode for this run
+      </span>
+      <div className="mode-switch" role="radiogroup" aria-labelledby="run-mode-label">
+        {MODES.map((m) => (
+          <button
+            key={m.id}
+            type="button"
+            role="radio"
+            aria-checked={mode === m.id}
+            className={mode === m.id ? "mode-option active" : "mode-option"}
+            onClick={() => onChange(m.id)}
+          >
+            {m.name}
+            {m.id === nextMode && <span className="mode-next">Next</span>}
+          </button>
+        ))}
+      </div>
+      <p className="muted run-mode-hint">
+        {picked.hint}
+        {mode !== nextMode && " This choice is for this run only."}
+      </p>
+    </div>
+  );
+}
 
 const SKIP_REASONS: Record<string, string> = {
   skipped_market_closed: "The market is closed, so the run stopped before any agent started.",
@@ -107,6 +152,9 @@ export function RunOverlay({
   onClose,
   onStart,
   startPressed = true,
+  mode,
+  nextMode = "trade",
+  onModeChange,
 }: {
   runId: string | null;
   starting: boolean;
@@ -114,6 +162,9 @@ export function RunOverlay({
   onClose: () => void;
   onStart?: () => void; // starts the run; the window opens without starting one
   startPressed?: boolean; // Start run was pressed (or a run is already going): the button stays disabled
+  mode?: RunMode; // the mode Start run will use; shown with a switch until the run starts
+  nextMode?: RunMode; // the account's next mode, picked when the window opens
+  onModeChange?: (mode: RunMode) => void;
 }) {
   const query = useRun(runId);
   const run = query.data;
@@ -188,6 +239,7 @@ export function RunOverlay({
             </button>
           </div>
         </div>
+        {ready && mode && onModeChange && <ModeSwitch mode={mode} nextMode={nextMode} onChange={onModeChange} />}
         {cancelError && (
           <p className="error run-cancel-error" role="alert">
             Could not cancel the run: {cancelError}

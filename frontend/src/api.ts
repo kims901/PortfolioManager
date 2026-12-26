@@ -6,6 +6,9 @@ import { useCallback } from "react";
 
 export const JWT_TEMPLATE = import.meta.env.VITE_CLERK_JWT_TEMPLATE || "portfolio-manager";
 
+// A run either looks for new trades or rebalances the holdings toward the strategy.
+export type RunMode = "trade" | "rebalance";
+
 export interface Holding {
   symbol: string;
   quantity: number;
@@ -42,7 +45,7 @@ export interface Portfolio {
   strategy: string;
   strategy_version: number;
   latest_appraisal: string;
-  next_mode: string;
+  next_mode: RunMode;
   market: { source: "massive" | "simulator"; is_market_open: boolean };
   active_run: ActiveRun | null;
 }

@@ -45,7 +45,7 @@ Created on first sign-in by `Repository.ensure_account` with a conditional write
 }
 ```
 
-`style` is one of `patience`, `bold`, `systematic`, `crypto`. `next_mode` alternates between `trade` and `rebalance` after each successful run. `cost` in `holdings` is the total cost of the shares held, not the price per share.
+`style` is one of `patience`, `bold`, `systematic`, `crypto`. `next_mode` alternates between `trade` and `rebalance` after each successful run, flipping from the mode that ran. Run now can use the other mode for one run without changing it. `cost` in `holdings` is the total cost of the shares held, not the price per share.
 
 ## 2. Trades
 
