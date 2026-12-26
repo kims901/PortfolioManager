@@ -199,7 +199,9 @@ export function RunOverlay({
             const state = startError ? "waiting" : states[a.id];
             const [label, pillTone] = STATE_LABELS[state];
             const detail = agentDetail(a.id, state, run);
-            const model = modelLabel(a.id === "trader" ? run?.model : a.id === "researcher" ? run?.researcher_model : null);
+            const model = modelLabel(
+              a.id === "trader" ? run?.model : a.id === "researcher" ? run?.researcher_model : run?.planner_model,
+            );
             return (
               <li key={a.id} className="agent-card" data-state={state}>
                 <div className="agent-top">

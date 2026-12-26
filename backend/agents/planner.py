@@ -21,13 +21,13 @@ from backend.agents.common import classify_error, resolve_model, run_config, set
 from backend.agents.templates import planner_instructions, planner_message
 from backend.shared.config import (
     PLANNER_FOCUS_TIMEOUT_S,
-    PLANNER_MODEL,
     RESEARCHER_LAMBDA_TIMEOUT_S,
     SCHEDULE_NEEDS_PREMIUM,
     TRADER_LAMBDA_TIMEOUT_S,
     Settings,
     get_settings,
     user_models,
+    user_planner_model,
 )
 from backend.shared.db import Repository, new_id
 from backend.shared.invoke import AgentInvokeError, invoke_sync
@@ -81,11 +81,11 @@ def _default_focus(mode: str, symbols: list[str]) -> ResearchFocus:
     )
 
 
-async def decide_focus(mode: str, strategy: str, facts: str, user_id: str, run_id: str) -> ResearchFocus:
+async def decide_focus(mode: str, strategy: str, facts: str, user_id: str, run_id: str, model: str) -> ResearchFocus:
     agent: Agent[Any] = Agent(
         name="Planner",
         instructions=planner_instructions(),
-        model=resolve_model("planner", PLANNER_MODEL),
+        model=resolve_model("planner", model),
         output_type=ResearchFocus,
         model_settings=ModelSettings(timeout=PLANNER_FOCUS_TIMEOUT_S),
     )
@@ -206,9 +206,9 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
     status = "failed"
     mode: Mode = "rebalance" if account.get("next_mode") == "rebalance" else "trade"
     # Scheduled runs use the schedule's models.
-    model, researcher_model = user_models(
-        account, settings, premium=premium is True, scheduled=event.trigger == "schedule"
-    )
+    scheduled = event.trigger == "schedule"
+    model, researcher_model = user_models(account, settings, premium=premium is True, scheduled=scheduled)
+    planner_model = user_planner_model(account, settings, premium=premium is True, scheduled=scheduled)
     t0 = time.time()
     tokens = 0
     try:
@@ -225,6 +225,7 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
             "trigger": event.trigger,
             "model": model,
             "researcher_model": researcher_model,
+            "planner_model": planner_model,
             "started_at": iso(),
         }
         if repo.get_run(user_id, run_id):
@@ -236,14 +237,22 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
             status = "cancelled"
             return stopped
 
-        log.info("run started", extra={"mode": mode, "model": model, "researcher_model": researcher_model})
+        log.info(
+            "run started",
+            extra={
+                "mode": mode,
+                "model": model,
+                "researcher_model": researcher_model,
+                "planner_model": planner_model,
+            },
+        )
 
         stage = "focus"
         facts = performance_facts(repo, user_id, prices)
         strategy = str(account.get("strategy") or "")
-        with span("choose focus", model=PLANNER_MODEL) as focus_step:
+        with span("choose focus", model=planner_model) as focus_step:
             try:
-                focus = asyncio.run(decide_focus(mode, strategy, facts_text(facts), user_id, run_id))
+                focus = asyncio.run(decide_focus(mode, strategy, facts_text(facts), user_id, run_id, planner_model))
             except Exception as e:  # noqa: BLE001 - fall back to a focus chosen in code
                 error_type, error = classify_error(e)
                 focus_step.update(outcome="fallback", error_type=error_type, error=error)

@@ -54,11 +54,13 @@ flowchart LR
    holidays and early closes; always open in simulator mode; any failure means closed) unless
    `RUN_EVEN_WHEN_MARKET_IS_CLOSED`; the per-user lock (no overlapping runs); the daily run cap.
    It reads the next mode (`trade` or `rebalance`) from DynamoDB, asks Clerk once whether the
-   user is premium, and picks the models: the schedule's own models for a scheduled run, the
-   Settings models for Run now, each falling back to GPT-6 Luna if the user may not use it.
+   user is premium, and picks the Planner, Researcher and Trader models: the schedule's own
+   models for a scheduled run, the Settings models for Run now, each falling back to GPT-6 Luna
+   if the user may not use it.
 3. Code calculates the performance facts: realized and unrealized profit per position, win rate,
    total return, return since the last strategy change, and recent trade rationales.
-4. One small LLM call (OpenAI GPT-6 Luna on Bedrock) picks the research focus (`ResearchFocus`).
+4. One small LLM call with the user's Planner model (OpenAI GPT-6 Luna on Bedrock unless they
+   picked another) picks the research focus (`ResearchFocus`).
 5. The Planner invokes the **Researcher** Lambda, which locks the user's memory, downloads it to a
    fresh `/tmp` folder, runs Fetch, Tavily and Memory MCP servers, returns a `ResearchBrief`
    with sources and dates, checkpoints and uploads the database with a conditional write, and
@@ -78,7 +80,7 @@ keeps a safety margin so it can always save a final status.
 
 | Agent | Model | Sees | Tools |
 |---|---|---|---|
-| Planner (focus only) | OpenAI GPT-6 Luna | strategy, performance facts, mode | none |
+| Planner (focus only) | the user's planner model (GPT-6 Luna by default) | strategy, performance facts, mode | none |
 | Researcher | the user's researcher model | the research request | Fetch (safe), Tavily `tavily_search`, Memory (libSQL knowledge graph) |
 | Trader | the user's trader model | strategy, performance facts, brief | Accounts, Push, Market Data (Massive's server or the simulator), Researcher (max 1) |
 
@@ -86,8 +88,8 @@ Agents exchange `ResearchFocus`, `ResearchBrief`, `TraderRequest` and `TraderRes
 Pydantic objects (`backend/shared/models.py`), never conversations.
 
 All models run on Amazon Bedrock (Converse API, `backend/shared/bedrock.py`), called with each
-agent Lambda's IAM role. Users pick a trader and a researcher model for Run now in Settings, and
-another pair for scheduled runs on the Schedule page. Premium users (`{"premium": true}` in their
+agent Lambda's IAM role. Users pick a planner, a trader and a researcher model for Run now in
+Settings, and another set for scheduled runs on the Schedule page. Premium users (`{"premium": true}` in their
 Clerk public metadata) may pick any model; everyone else can't pick Amazon Nova Pro or OpenAI
 GPT-5.5, and their scheduled runs use only gpt-oss-20b, GPT-6 Luna, gpt-oss-120b or GPT-5.6 Luna.
 The API refuses other choices with 403, and the Planner checks again at run time.

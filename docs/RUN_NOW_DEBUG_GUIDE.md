@@ -301,7 +301,7 @@ Solid arrows are calls and dashed arrows are answers; every call here waits for 
 | Stale runs closed | `app.py:164` | A run the API is about to mark `stale` |
 | The Planner is started | `backend/shared/invoke.py:171` | The payload handed to the Planner thread |
 | Planner begins | `backend/agents/planner.py:176` | The event, before the first cancel check |
-| Models picked | `planner.py:212` | `premium`, `model`, `researcher_model`, `mode` |
+| Models picked | `planner.py:210-211` | `premium`, `model`, `researcher_model`, `planner_model`, `mode` |
 | Focus chosen | `planner.py:251` | `focus` (and whether it was the fallback) |
 | Research back | `planner.py:274` | `research.ok`, `research.error`, `research.brief` |
 | Trader back | `planner.py:313` | `trader.ok`, `trader.error_type`, `trader.trades` |

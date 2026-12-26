@@ -33,6 +33,7 @@ Created on first sign-in by `Repository.ensure_account` with a conditional write
   "style": "systematic",
   "strategy": "Hold 4 to 6 large-cap tech names; trim any position above 30% of the portfolio.",
   "strategy_version": 2,
+  "planner_model": "openai.gpt-6-luna",
   "trader_model": "openai.gpt-6-luna",
   "researcher_model": "openai.gpt-6-luna",
   "pushover_user_key": "",
