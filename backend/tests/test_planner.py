@@ -9,6 +9,7 @@ import pytest
 from agents.testing import ScriptedModel, assistant_message
 
 from backend.agents import common
+from backend.agents import planner as planner_module
 from backend.agents.planner import PlannerDeps, run_planner
 from backend.shared.config import get_settings
 from backend.shared.limits import Locks
@@ -68,6 +69,32 @@ def test_mode_only_switches_after_success(repo, prices, onboarded, planner_model
     assert repo.get_account(onboarded)["next_mode"] == "trade"
     run_planner(PlannerEvent(user_id=onboarded), _deps(repo, FakeLambdas()))
     assert repo.get_account(onboarded)["next_mode"] == "rebalance"
+
+
+def test_run_now_can_pick_the_mode_for_one_run(repo, prices, onboarded, planner_model):
+    # next_mode is trade; the user picks rebalance for this run.
+    out = run_planner(PlannerEvent(user_id=onboarded, trigger="run_now", mode="rebalance"), _deps(repo, FakeLambdas()))
+    assert out["status"] == "succeeded"
+    assert repo.get_run(onboarded, out["run_id"])["mode"] == "rebalance"
+    # The flip goes from the mode that ran, and the pick is not saved as a default.
+    assert repo.get_account(onboarded)["next_mode"] == "trade"
+    out = run_planner(PlannerEvent(user_id=onboarded, trigger="run_now"), _deps(repo, FakeLambdas()))
+    assert repo.get_run(onboarded, out["run_id"])["mode"] == "trade"
+    assert repo.get_account(onboarded)["next_mode"] == "rebalance"
+
+
+def test_scheduled_runs_ignore_a_mode_in_the_event(repo, prices, onboarded, planner_model):
+    out = run_planner(PlannerEvent(user_id=onboarded, trigger="schedule", mode="rebalance"), _deps(repo, FakeLambdas()))
+    assert repo.get_run(onboarded, out["run_id"])["mode"] == "trade"
+
+
+def test_handler_passes_the_mode_through(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(planner_module, "Repository", lambda: object())
+    monkeypatch.setattr(planner_module, "setup_tracing", lambda _repo: None)
+    monkeypatch.setattr(planner_module, "run_planner", lambda event, _deps: seen.setdefault("event", event))
+    planner_module.handler({"user_id": "u1", "trigger": "run_now", "run_id": "r-1", "mode": "rebalance"})
+    assert seen["event"].mode == "rebalance"
 
 
 def test_failed_first_research_means_no_trading(repo, prices, onboarded, planner_model):

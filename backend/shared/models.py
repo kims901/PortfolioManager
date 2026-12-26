@@ -185,4 +185,5 @@ class PlannerEvent(BaseModel):
     user_id: str
     trigger: Trigger = "schedule"
     run_id: str | None = None
+    mode: Mode | None = None  # set by Run now when the user picks a mode; scheduled runs leave it out
     parent_span_id: str | None = None

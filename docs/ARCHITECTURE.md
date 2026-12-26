@@ -49,11 +49,13 @@ flowchart LR
 
 ## One run
 
-1. The user's schedule (or **Run now**) invokes the **Planner** with only `user_id` and a trigger.
+1. The user's schedule (or **Run now**) invokes the **Planner** with only `user_id` and a trigger
+   (Run now also sends the mode the user left picked or switched to in the Start run window).
 2. Plain code checks, in order: the user picked a style; the market is open (NYSE calendar with
    holidays and early closes; always open in simulator mode; any failure means closed) unless
    `RUN_EVEN_WHEN_MARKET_IS_CLOSED`; the per-user lock (no overlapping runs); the daily run cap.
-   It reads the next mode (`trade` or `rebalance`) from DynamoDB, asks Clerk once whether the
+   It takes the mode Run now sent, or otherwise (always for scheduled runs) reads the next mode
+   (`trade` or `rebalance`) from DynamoDB, asks Clerk once whether the
    user is premium, and picks the Planner, Researcher and Trader models: the schedule's own
    models for a scheduled run, the Settings models for Run now, each falling back to GPT-6 Luna
    if the user may not use it.
@@ -70,7 +72,8 @@ flowchart LR
    It trades or holds, may change its strategy with a reason, sends a push summary, and ends with
    a 2 to 3 sentence appraisal.
 7. The Planner saves the portfolio value, the appraisal and the final status, and flips the mode
-   only after a successful run. The lock is always released.
+   only after a successful run, from the mode that ran. A mode picked in Run now is never saved as
+   the next mode. The lock is always released.
 
 Timeouts: Planner Lambda 900 s; Researcher 240 s (agent 170 s); Trader 560 s (agent up to 480 s
 including follow-ups). Each model call has a 90 s limit and no automatic retries. The Planner

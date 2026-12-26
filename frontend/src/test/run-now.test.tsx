@@ -92,6 +92,35 @@ describe("Run now", () => {
     expect(posts).toBe(1);
   });
 
+  it("picks the next mode, and a switch changes it for this run", async () => {
+    const bodies: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/runs" && init?.method === "POST") {
+          bodies.push(init.body ? JSON.parse(String(init.body)) : null);
+          return jsonResponse({ run_id: "r-1", status: "queued" }, 202);
+        }
+        if (url === "/api/portfolio") return jsonResponse({ next_mode: "rebalance" });
+        if (url === "/api/runs/r-1") return jsonResponse({ ...base, status: "queued", agent: null });
+        if (url.startsWith("/api/activity")) return jsonResponse({ logs: [], active_run: null });
+        return jsonResponse({ models: [] });
+      }),
+    );
+    renderWithProviders(<RunNowButton />);
+    await userEvent.click(screen.getByRole("button", { name: "Run now" }));
+    expect(await screen.findByRole("radio", { name: /Rebalance/ })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("radio", { name: /Trade/ })).toHaveAttribute("aria-checked", "false");
+    await userEvent.click(screen.getByRole("radio", { name: /Trade/ }));
+    expect(screen.getByRole("radio", { name: /Trade/ })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText(/for this run only/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Start run" }));
+    await screen.findByRole("button", { name: "Run started" });
+    expect(bodies).toEqual([{ mode: "trade" }]);
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument(); // the switch goes once the run starts
+  });
+
   it("shows why a run could not start", async () => {
     const detail = "The market is closed, so the trader can't trade with live prices now.";
     vi.stubGlobal(

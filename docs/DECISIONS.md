@@ -9,6 +9,7 @@
 | 2x2 grid, returns ranking, leader highlight | One full-width dashboard | Only one trader per user |
 | `trading_floor.py` endless loop | EventBridge Scheduler, one schedule per user, created by the API | Lambda has no long-running loop; users control their own schedule |
 | `do_trade` flag in memory | `next_mode` in DynamoDB, switched only after a successful run | Lambda memory does not persist between invocations |
+| Mode always alternates | Run now shows `next_mode` picked and lets the user switch it for that run; the pick is not saved, and the flip after a good run goes from the mode that ran | One tap still starts a run; saving the pick could leave someone in trade mode forever, never rebalancing. Scheduled runs can't ask anyone, so they keep alternating |
 | SQLite `accounts.db` | DynamoDB tables | Serverless, multi-user, transactions |
 | Local `memory/{name}.db` files | `memory/{user_id}/memory.db` in a private, encrypted, versioned S3 bucket | Lambda storage is temporary; per-user isolation |
 | `npx`/`uvx` at runtime | Pinned packages in the Lambda image (`package-lock.json`, commit-pinned Massive server) | Reproducible, no runtime downloads |

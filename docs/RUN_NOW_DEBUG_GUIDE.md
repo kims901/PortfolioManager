@@ -25,9 +25,9 @@ Each row is one step in the order it runs; the last column is what you see when 
 
 | # | Where | What happens | When it stops here |
 | --- | --- | --- | --- |
-| 1 | `frontend/src/pages/Home.tsx:16-64` `RunNowButton` | **Run now** only opens the Run now window (`onClick`, lines 27-37). If a run is already going, the window shows that run instead. |  |
-| 2 | `frontend/src/components/RunOverlay.tsx:171-179`, `Home.tsx:39-45` `onStart` | **Start run** calls `run.mutate()`. The button is disabled from the first press, so a run starts only once; on error it can be pressed again. On success the window keeps the new `run_id` (line 42). | The error shows in the window (`startError`, `Home.tsx:24`) |
-| 3 | `frontend/src/hooks.ts:140-151` `useRunNow` | Sends `POST /api/runs`; on success it refreshes `activity`, `runs` and `portfolio`. |  |
+| 1 | `frontend/src/pages/Home.tsx:16-64` `RunNowButton` | **Run now** only opens the Run now window (`onClick`, lines 27-37). If a run is already going, the window shows that run instead. Otherwise the window shows the mode switch with the account's `next_mode` picked (`ModeSwitch` in `RunOverlay.tsx`). |  |
+| 2 | `frontend/src/components/RunOverlay.tsx:171-179`, `Home.tsx:39-45` `onStart` | **Start run** calls `run.mutate(mode)` with the mode picked in the window. The button is disabled from the first press, so a run starts only once; on error it can be pressed again. On success the window keeps the new `run_id` (line 42). | The error shows in the window (`startError`, `Home.tsx:24`) |
+| 3 | `frontend/src/hooks.ts:140-151` `useRunNow` | Sends `POST /api/runs` with `{ mode }`; on success it refreshes `activity`, `runs` and `portfolio`. |  |
 | 4 | `frontend/src/api.ts:229-238` `useApi`, `203-226` `request` | Gets a Clerk token from the `portfolio-manager` JWT template (line 233), adds `Authorization: Bearer`, turns any non-2xx into `ApiError(status, detail)`. | No connection, or a 5xx with no JSON body: “Could not reach the server. Check that the backend is running” |
 | 5 | Local: `frontend/vite.config.ts:12`. AWS: CloudFront `/api/*` to API Gateway | Vite proxies `/api` to `127.0.0.1:8000`. In AWS, API Gateway throttles `POST /api/runs` to 1 a second, burst 3 (`infra/backend.yaml:879-881`), and its JWT authorizer checks issuer, audience and expiry. | 401 or 429 that never reaches the Lambda; only the API access log shows it (`authError` field) |
 
@@ -59,7 +59,7 @@ Each of these steps is explained in the next section. Run now does no model or p
 | 20 | 186-193 | Premium from Clerk’s API (`plans.py:37-44`). A scheduled run for a user Clerk says isn’t premium pauses their schedule (`_pause_schedule` 122-136). Run now goes on either way; if Clerk can’t answer, the run counts as standard and logs `premium status unavailable`. | `skipped_not_premium` (scheduled runs only) |
 | 21 | 195-197 | Market hours. The API already refuses Run now when the market is closed, so this mostly stops scheduled runs. | `skipped_market_closed`, before any model call |
 | 22 | 199-204, lock in `limits.py:44-87` | Takes the per-user run lock for 15 minutes. | `skipped_locked` |
-| 23 | 207-211 | Mode comes from `next_mode`; models from `user_models` (`config.py`). |  |
+| 23 | 207-211 | Mode comes from the event's `mode` for Run now, otherwise from `next_mode`; models from `user_models` (`config.py`). |  |
 | 24 | 215-219 | Counts the run against the daily cap. | `skipped_limit` |
 | 25 | 221-237 | Run saved as `running` with `agent=planner`, mode, models and `started_at`; activity line “Run started (trade)”. Checks for a cancel. | `cancelled` |
 | 26 | 241-255, `decide_focus` 84-99 | One Bedrock call (max 2 turns, 45 s) returns a `ResearchFocus`; any error falls back to a focus chosen in code (`_default_focus` 70-81, span `outcome=fallback`). Activity line “Chose what to research”, cancel check, then the run gets the focus and `agent=researcher`. | `cancelled`; a focus error never stops the run |
