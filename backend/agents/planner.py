@@ -223,7 +223,7 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
             status = "skipped_limit"
             return record(status, error=str(e))
 
-        fields = {
+        fields: dict[str, Any] = {
             "status": "running",
             "agent": "planner",  # which agent is working now; the Run now overlay shows it
             "mode": mode,
@@ -291,7 +291,7 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
             return stopped
         if not research.ok or research.brief is None:
             status = "research_failed"
-            repo.finish_run(
+            if not repo.finish_run(
                 user_id,
                 run_id,
                 success=False,
@@ -301,7 +301,9 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
                 error_type=research.error_type or "no_brief",
                 tokens=tokens,
                 duration_s=round(time.time() - t0, 1),
-            )
+            ):
+                status = "cancelled"
+                return {"run_id": run_id, "status": status}
             repo.write_log(user_id, "trace", "Research failed; no trades this run", run_id=run_id, agent="planner")
             return {"run_id": run_id, "status": status}
         repo.update_run(user_id, run_id, brief=research.brief.model_dump(), agent="trader")
@@ -333,9 +335,10 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
             repo.record_value(user_id, portfolio_value(repo.get_account(user_id), prices), reason="run_end")
         except Exception as e:  # noqa: BLE001 - the chart point is not critical
             log.warning("could not save the portfolio value point", extra={"error_type": type(e).__name__})
+        # finish_run returns False when the user cancelled after the check above: the run stays cancelled.
         if trader.ok:
             status = "succeeded"
-            repo.finish_run(
+            finished = repo.finish_run(
                 user_id,
                 run_id,
                 success=True,
@@ -348,19 +351,26 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
                 duration_s=round(time.time() - t0, 1),
             )
         else:
-            repo.finish_run(
+            status = "failed"
+            finished = repo.finish_run(
                 user_id,
                 run_id,
                 success=False,
                 next_mode=None,
-                status="failed",
+                status=status,
                 error=trader.error or "trader failed",
                 error_type=trader.error_type or "unexpected",
                 trades=trader.trades,
                 tokens=tokens,
                 duration_s=round(time.time() - t0, 1),
             )
-            repo.write_log(user_id, "trace", "Trader failed; see the run for the error", run_id=run_id, agent="planner")
+            if finished:
+                repo.write_log(
+                    user_id, "trace", "Trader failed; see the run for the error", run_id=run_id, agent="planner"
+                )
+        if not finished:
+            status = "cancelled"
+            log.info("run cancelled as it finished; it stays cancelled")
         return {"run_id": run_id, "status": status}
     except Exception as e:  # noqa: BLE001 - always save a final status
         try:
@@ -372,7 +382,7 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
         status = "failed"
         log.error("run failed", exc_info=True, extra={"stage": stage, "error_type": _error_type(e)})
         try:
-            repo.finish_run(
+            if repo.finish_run(
                 user_id,
                 run_id,
                 success=False,
@@ -382,8 +392,10 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
                 error_type=_error_type(e),
                 tokens=tokens,
                 duration_s=round(time.time() - t0, 1),
-            )
-            repo.write_log(user_id, "trace", f"Run failed in the {stage} step", run_id=run_id, agent="planner")
+            ):
+                repo.write_log(user_id, "trace", f"Run failed in the {stage} step", run_id=run_id, agent="planner")
+            else:
+                status = "cancelled"
         except Exception:  # noqa: BLE001 - the lock is still released below
             log.error("could not save the failed run", exc_info=True)
         return {"run_id": run_id, "status": status}
