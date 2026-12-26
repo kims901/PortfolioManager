@@ -1,7 +1,7 @@
 """Researcher Lambda: Fetch, Tavily (tavily_search only) and Memory. Returns a short brief.
 
-Called by the Planner for the run's first research, and by the Trader for up to two
-follow-up questions. The user's memory file is locked for the whole call, so research
+Called by the Planner for the run's first research, and by the Trader for follow-up
+questions (at most MAX_FOLLOWUP_RESEARCH per run). The user's memory file is locked for the whole call, so research
 steps for one user never overlap.
 """
 
@@ -66,29 +66,22 @@ async def _research(
     started = time.monotonic()
     owner = f"{req.run_id}:{secrets.token_hex(4)}"
     tokens = 0
+    brief: ResearchBrief | None = None
     try:
-        with memory.session(req.user_id, owner) as handle:
-
-            def make_agent(servers: list[Any]) -> Agent[Any]:
-                return Agent(
-                    name="Researcher",
-                    instructions=researcher_instructions(),
-                    model=resolve_model("researcher", req.model),
-                    mcp_servers=servers,
-                    output_type=ResearchBrief,
-                    model_settings=ModelSettings(parallel_tool_calls=False, timeout=MODEL_CALL_TIMEOUT_S),
-                )
-
-            result = await run_with_servers(
-                make_agent,
-                server_factory(handle.path),
-                req.request,
-                run_config(f"research-{req.purpose}", req.user_id, req.run_id),
-                timeout_s,
-                CancelHooks(repo, req.user_id, req.run_id),
+        try:
+            with memory.session(req.user_id, owner) as handle:
+                brief, tokens = await _run_researcher(req, repo, handle.path, server_factory, timeout_s)
+        except Exception as e:  # noqa: BLE001 - see below
+            if brief is None:
+                raise
+            # The brief is done; only saving the memory file failed (an upload conflict, an integrity
+            # check, S3). Keep the brief so the run can still trade; only this call's notes are lost.
+            error_type, error = classify_error(e)
+            log.warning(
+                "research notes not saved; the brief is kept",
+                exc_info=True,
+                extra={"error_type": error_type, "error": error},
             )
-            tokens = total_tokens(result)
-            brief = result.final_output_as(ResearchBrief)
         return ResearchResponse(ok=True, brief=brief, duration_s=round(time.monotonic() - started, 1), tokens=tokens)
     except RunCancelled:
         error_type, error = "cancelled", "the run was cancelled"
@@ -106,6 +99,32 @@ async def _research(
         duration_s=round(time.monotonic() - started, 1),
         tokens=tokens,
     )
+
+
+async def _run_researcher(
+    req: ResearchRequest, repo: Repository, memory_path: Path, server_factory: ServerFactory, timeout_s: float
+) -> tuple[ResearchBrief, int]:
+    """One Researcher agent run against the user's local memory file. Returns (brief, tokens)."""
+
+    def make_agent(servers: list[Any]) -> Agent[Any]:
+        return Agent(
+            name="Researcher",
+            instructions=researcher_instructions(),
+            model=resolve_model("researcher", req.model),
+            mcp_servers=servers,
+            output_type=ResearchBrief,
+            model_settings=ModelSettings(parallel_tool_calls=False, timeout=MODEL_CALL_TIMEOUT_S),
+        )
+
+    result = await run_with_servers(
+        make_agent,
+        server_factory(memory_path),
+        req.request,
+        run_config(f"research-{req.purpose}", req.user_id, req.run_id),
+        timeout_s,
+        CancelHooks(repo, req.user_id, req.run_id),
+    )
+    return result.final_output_as(ResearchBrief), total_tokens(result)
 
 
 def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:

@@ -737,6 +737,12 @@ class ConfirmBody(BaseModel):
     confirm: str
 
 
+def _refuse_while_running(repo: Repository, user_id: str) -> None:
+    """409 while a run holds the lock or is queued (its Planner may not have taken the lock yet)."""
+    if Locks(repo).holder(user_id, "run") or _active_run(repo, user_id):
+        raise HTTPException(status_code=409, detail="Wait for the current run to finish")
+
+
 @app.post("/api/account/reset")
 def reset_account(
     body: ConfirmBody,
@@ -748,8 +754,7 @@ def reset_account(
     if body.confirm != "RESET":
         raise HTTPException(status_code=400, detail='Type "RESET" to confirm')
     limiter.check(user.user_id, "reset")
-    if Locks(repo).holder(user.user_id, "run"):
-        raise HTTPException(status_code=409, detail="Wait for the current run to finish")
+    _refuse_while_running(repo, user.user_id)
     repo.reset_account(user.user_id)
     memory.delete_all(user.user_id)
     return {"reset": True}
@@ -764,9 +769,12 @@ def delete_account(
     schedules: ScheduleManager = Depends(get_schedules),
     clerk: ClerkClient = Depends(get_clerk),
 ) -> dict[str, Any]:
-    """Removes the schedule, all data, the memory and the Clerk user."""
+    """Removes the schedule, all data, the memory and the Clerk user. Refused while a run works: its
+    agents would write run records, activity lines and a memory file again after the delete, for an
+    account the daily cleanup no longer knows about, so they would never be removed."""
     if body.confirm != "DELETE":
         raise HTTPException(status_code=400, detail='Type "DELETE" to confirm')
+    _refuse_while_running(repo, user.user_id)
     schedules.delete(user.user_id)
     repo.delete_user(user.user_id)
     memory.delete_all(user.user_id)

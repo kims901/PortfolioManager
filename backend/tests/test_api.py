@@ -567,6 +567,31 @@ def test_delete_account_removes_schedule_data_memory_and_clerk_user(client, repo
         )
 
 
+def test_reset_and_delete_wait_for_a_queued_run(client, repo):
+    """A queued run's Planner may not hold the lock yet; deleting under it would leave run records and
+    a memory file behind for an account the daily cleanup no longer sees."""
+    onboard(client)
+    with mock.patch.object(app_module, "invoke_async"):
+        run_id = client.post("/api/runs", headers=auth()).json()["run_id"]
+    assert client.post("/api/account/reset", json={"confirm": "RESET"}, headers=auth()).status_code == 409
+    r = client.request("DELETE", "/api/account", json={"confirm": "DELETE"}, headers=auth())
+    assert r.status_code == 409 and r.json()["detail"] == "Wait for the current run to finish"
+    assert repo.find_account("user_alice") is not None and client.clerk.deleted == []
+
+    repo.update_run("user_alice", run_id, status="succeeded")
+    r = client.request("DELETE", "/api/account", json={"confirm": "DELETE"}, headers=auth())
+    assert r.status_code == 200 and repo.find_account("user_alice") is None
+
+
+def test_delete_waits_while_a_run_holds_the_lock(client, repo):
+    from backend.shared.limits import Locks
+
+    onboard(client)
+    Locks(repo).acquire("user_alice", "run", "r-live", 600)
+    r = client.request("DELETE", "/api/account", json={"confirm": "DELETE"}, headers=auth())
+    assert r.status_code == 409 and repo.find_account("user_alice") is not None
+
+
 # ---------------------------------------------------------------- request IDs, errors and rate limits
 
 

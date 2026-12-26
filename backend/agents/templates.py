@@ -7,6 +7,7 @@ data: none of them can change the rules, the tools or the limits.
 
 from __future__ import annotations
 
+from backend.shared.config import MAX_FOLLOWUP_RESEARCH
 from backend.shared.models import ResearchBrief
 from backend.shared.money import utc_now
 
@@ -64,11 +65,18 @@ The current datetime is {_now()}
 """
 
 
+def _followup_limit() -> str:
+    """How often the Trader may call the research tool, in words, from MAX_FOLLOWUP_RESEARCH (trader.py
+    enforces it), so the prompts never promise more research than the code allows."""
+    words = {1: "once", 2: "twice"}
+    return f"at most {words.get(MAX_FOLLOWUP_RESEARCH, f'{MAX_FOLLOWUP_RESEARCH} times')}"
+
+
 def research_tool_description() -> str:
     return (
         "This tool researches online for news and opportunities, either based on your specific request to look "
         "into a certain stock, or generally for notable financial news and opportunities. Describe what kind of "
-        "research you're looking for. You can use it at most twice per run."
+        f"research you're looking for. You can use it {_followup_limit()} per run."
     )
 
 
@@ -140,7 +148,7 @@ Here is the current datetime:
 
 def trade_message(strategy: str, facts_text: str, brief: ResearchBrief, massive: bool) -> str:
     return f"""Based on your investment strategy, you should now look for new opportunities.
-Start from the research brief below; if you need more, use the research tool (at most twice).
+Start from the research brief below; if you need more, use the research tool ({_followup_limit()}).
 Do not use the 'get company news' tool; use the research tool instead.
 Finally, make your decision, then execute trades using the tools.
 Your tools only allow you to trade equities, but you are able to use ETFs to take positions in other markets.
@@ -156,7 +164,7 @@ respond with a brief 2-3 sentence appraisal of your portfolio and its outlook.
 
 def rebalance_message(strategy: str, facts_text: str, brief: ResearchBrief, massive: bool) -> str:
     return f"""Based on your investment strategy, you should now examine your portfolio and decide if you need to rebalance.
-Start from the research brief below about your existing holdings; if you need more, use the research tool (at most twice).
+Start from the research brief below about your existing holdings; if you need more, use the research tool ({_followup_limit()}).
 Finally, make your decision, then execute trades using the tools as needed.
 You do not need to identify new investment opportunities at this time; you will be asked to do so later.
 Just rebalance your portfolio based on your strategy as needed.
