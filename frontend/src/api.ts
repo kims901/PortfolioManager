@@ -29,6 +29,8 @@ export interface Portfolio {
   model_label: string;
   researcher_model: string;
   researcher_model_label: string;
+  planner_model?: string;
+  planner_model_label?: string;
   cash: number;
   portfolio_value: number;
   starting_cash?: number;
@@ -94,7 +96,8 @@ export interface ScheduleConfig {
   cron: string | null;
   timezone: string;
   updated_at?: string | null;
-  trader_model?: string | null; // models for scheduled runs
+  planner_model?: string | null; // models for scheduled runs
+  trader_model?: string | null;
   researcher_model?: string | null;
 }
 
@@ -110,7 +113,8 @@ export interface ScheduleResponse {
   config: ScheduleConfig | null;
   is_premium?: boolean;
   models?: ModelChoice[];
-  trader_model?: string; // the models scheduled runs will use now
+  planner_model?: string; // the models scheduled runs will use now
+  trader_model?: string;
   researcher_model?: string;
   next_run: string | null;
   presets: Preset[];
@@ -137,6 +141,7 @@ export interface Run {
   trigger: string | null;
   model: string | null;
   researcher_model?: string | null;
+  planner_model?: string | null;
   created_at: string | null;
   started_at: string | null;
   finished_at: string | null;
@@ -173,6 +178,7 @@ export interface ModelChoice {
 export interface UserSettings {
   use_many_models: boolean;
   is_premium?: boolean;
+  planner_model: string;
   trader_model: string;
   researcher_model: string;
   models: ModelChoice[];

@@ -376,7 +376,9 @@ def test_model_choice_only_when_many_models_enabled(client):
         "allowed": True,
     }
     assert s["trader_model"] == "openai.gpt-6-luna" and s["researcher_model"] == "openai.gpt-6-luna"
+    assert s["planner_model"] == "openai.gpt-6-luna"
     assert client.put("/api/settings", json={"trader_model": "openai.gpt-5.5"}, headers=auth()).status_code == 400
+    assert client.put("/api/settings", json={"planner_model": "deepseek.v3.2"}, headers=auth()).status_code == 400
     assert client.put("/api/settings", json={"researcher_model": "deepseek.v3.2"}, headers=auth()).status_code == 400
     assert client.put("/api/settings", json={"pushover_user_key": "abc123"}, headers=auth()).status_code == 200
     assert client.get("/api/settings", headers=auth()).json()["pushover_configured"] is True
@@ -414,6 +416,28 @@ def test_trader_and_researcher_models_are_set_separately(client, repo, many_mode
     assert user_models({"trader_model": "gpt-5.4-mini"}, get_settings())[0] == "openai.gpt-6-luna"
 
 
+def test_the_planner_model_can_be_chosen(client, repo, many_models):
+    from backend.shared.config import PLANNER_MODEL, user_planner_model
+
+    onboard(client)
+    # Unset, the Planner keeps its usual model; an older single "model" field doesn't change it.
+    assert client.get("/api/settings", headers=auth()).json()["planner_model"] == PLANNER_MODEL
+    assert user_planner_model({"model": "deepseek.v3.1"}, get_settings()) == PLANNER_MODEL
+    assert client.put("/api/settings", json={"planner_model": "deepseek.v3.2"}, headers=auth()).status_code == 200
+    assert repo.get_account("user_alice")["planner_model"] == "deepseek.v3.2"
+    s = client.get("/api/settings", headers=auth()).json()
+    assert (s["planner_model"], s["trader_model"]) == ("deepseek.v3.2", "openai.gpt-6-luna")
+    p = client.get("/api/portfolio", headers=auth()).json()
+    assert (p["planner_model"], p["planner_model_label"]) == ("deepseek.v3.2", "DeepSeek V3.2")
+    assert client.put("/api/settings", json={"planner_model": "not-a-model"}, headers=auth()).status_code == 400
+    # Premium-only models follow the same rule as for the other roles.
+    nova_pro = {"planner_model": "amazon.nova-pro"}
+    assert client.put("/api/settings", json=nova_pro, headers=auth()).status_code == 403
+    assert client.put("/api/settings", json=nova_pro, headers=auth(**PREMIUM)).status_code == 200
+    assert client.get("/api/settings", headers=auth()).json()["planner_model"] == PLANNER_MODEL
+    assert client.get("/api/settings", headers=auth(**PREMIUM)).json()["planner_model"] == "amazon.nova-pro"
+
+
 def test_premium_only_models_need_the_premium_claim(client, repo, many_models):
     onboard(client)
     gpt55 = {"trader_model": "openai.gpt-5.5"}
@@ -448,6 +472,12 @@ def test_only_premium_users_can_set_a_schedule(client, repo, many_models):
     assert client.put("/api/schedule", json=premium, headers=auth(**PREMIUM)).status_code == 200
     g = client.get("/api/schedule", headers=auth(**PREMIUM)).json()
     assert (g["trader_model"], g["researcher_model"]) == ("openai.gpt-5.5", "amazon.nova-pro")
+    assert g["planner_model"] == "openai.gpt-6-luna"
+    bad = {**premium, "planner_model": "not-a-model"}
+    assert client.put("/api/schedule", json=bad, headers=auth(**PREMIUM)).status_code == 400
+    with_planner = {**premium, "planner_model": "openai.gpt-5.5"}
+    assert client.put("/api/schedule", json=with_planner, headers=auth(**PREMIUM)).status_code == 200
+    assert client.get("/api/schedule", headers=auth(**PREMIUM)).json()["planner_model"] == "openai.gpt-5.5"
     assert client.delete("/api/schedule", headers=auth()).status_code == 200
 
 
@@ -465,6 +495,17 @@ def test_run_models_follow_premium_and_the_kind_of_run(many_models):
     # No longer premium: premium-only models fall back to the default.
     assert user_models(account, settings) == ("openai.gpt-6-luna", "deepseek.v3.2")
     assert user_models(account, settings, scheduled=True) == ("openai.gpt-6-luna", "openai.gpt-oss-120b")
+
+
+def test_planner_model_follows_premium_and_the_kind_of_run(many_models):
+    from backend.shared.config import user_planner_model
+
+    account = {"planner_model": "openai.gpt-5.5", "schedule": {"planner_model": "deepseek.v3.2"}}
+    settings = get_settings()
+    assert user_planner_model(account, settings, premium=True) == "openai.gpt-5.5"
+    assert user_planner_model(account, settings, premium=True, scheduled=True) == "deepseek.v3.2"
+    assert user_planner_model(account, settings) == "openai.gpt-6-luna"  # no longer premium
+    assert user_planner_model({"schedule": {}}, settings, scheduled=True) == "openai.gpt-6-luna"
 
 
 def test_reset_needs_confirmation_and_clears_everything(client, repo, prices):

@@ -49,6 +49,7 @@ export function ScheduleForm({
   saving,
   serverError,
   models = [],
+  plannerModel,
   traderModel,
   researcherModel,
   isPremium = false,
@@ -60,6 +61,7 @@ export function ScheduleForm({
   saving?: boolean;
   serverError?: string | null;
   models?: ModelChoice[];
+  plannerModel?: string;
   traderModel?: string;
   researcherModel?: string;
   isPremium?: boolean;
@@ -70,11 +72,14 @@ export function ScheduleForm({
   const [cron, setCron] = useState(initial?.cron ?? "0 10-15 ? * MON-FRI *");
   const [timezone, setTimezone] = useState(initial?.timezone ?? "America/New_York");
   const [error, setError] = useState<string | null>(null);
+  const [planner, setPlanner] = useState(plannerModel ?? "");
   const [trader, setTrader] = useState(traderModel ?? "");
   const [researcher, setResearcher] = useState(researcherModel ?? "");
 
   function build(): ScheduleConfig {
-    const chosen = models.length ? { trader_model: trader || null, researcher_model: researcher || null } : {};
+    const chosen = models.length
+      ? { planner_model: planner || null, trader_model: trader || null, researcher_model: researcher || null }
+      : {};
     const p = presets.find((x) => x.id === preset);
     if (p) return { enabled, kind: p.kind, minutes: p.minutes ?? null, cron: p.cron ?? null, timezone, ...chosen };
     if (preset === CUSTOM)
@@ -151,6 +156,12 @@ export function ScheduleForm({
       </div>
       {models.length > 1 && (
         <>
+          <div className="field">
+            <label htmlFor="schedule-planner-model">Planner model for scheduled runs</label>
+            <select id="schedule-planner-model" value={planner} onChange={(e) => setPlanner(e.target.value)}>
+              <ModelOptions models={models} />
+            </select>
+          </div>
           <div className="field">
             <label htmlFor="schedule-trader-model">Trader model for scheduled runs</label>
             <select id="schedule-trader-model" value={trader} onChange={(e) => setTrader(e.target.value)}>
@@ -284,6 +295,7 @@ export function Schedule() {
             defaultMinutes={s.default_minutes}
             onSave={(cfg) => save.mutate(cfg)}
             models={s.models}
+            plannerModel={s.planner_model}
             traderModel={s.trader_model}
             researcherModel={s.researcher_model}
             isPremium={s.is_premium}

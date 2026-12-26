@@ -45,7 +45,7 @@ MODEL_OPTIONS: tuple[ModelOption, ...] = (
 )
 MODELS_BY_ID = {m.id: m for m in MODEL_OPTIONS}
 DEFAULT_MODEL = "openai.gpt-6-luna"
-PLANNER_MODEL = "openai.gpt-6-luna"
+PLANNER_MODEL = "openai.gpt-6-luna"  # the Planner's model when the user hasn't picked one
 # The models a user may pick in /settings when USE_MANY_MODELS is true.
 SELECTABLE_MODELS = [m.id for m in MODEL_OPTIONS]
 MODEL_LABELS = {m.id: m.label for m in MODEL_OPTIONS}
@@ -184,6 +184,21 @@ def user_models(
         return chosen if chosen in allowed else DEFAULT_MODEL
 
     return pick(source.get("trader_model")), pick(source.get("researcher_model"))
+
+
+def user_planner_model(
+    account: dict[str, Any], settings: Settings, *, premium: bool = False, scheduled: bool = False
+) -> str:
+    """Return the model the Planner uses to choose what to research for an account.
+
+    Same rules as user_models: Run now uses the account's choice, scheduled runs the schedule's,
+    and anything this user may not pick falls back. The fallback is PLANNER_MODEL, and the older
+    single "model" field does not apply, since the Planner's model was fixed before.
+    """
+    allowed = allowed_models(settings, premium=premium)
+    source = (account.get("schedule") or {}) if scheduled else account
+    chosen = source.get("planner_model") or PLANNER_MODEL
+    return chosen if chosen in allowed else PLANNER_MODEL
 
 
 @lru_cache(maxsize=1)

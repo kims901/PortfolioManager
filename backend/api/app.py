@@ -51,6 +51,7 @@ from backend.shared.config import (
     allowed_models,
     starting_balance,
     user_models,
+    user_planner_model,
 )
 from backend.shared.db import AccountMissing, Repository, new_id
 from backend.shared.invoke import invoke_async
@@ -245,7 +246,9 @@ def portfolio(
     valued = value_holdings(account, prices)
     value = Decimal(valued["portfolio_value"])
     start = starting_balance(account)
-    model, researcher_model = user_models(account, settings, premium=is_premium(user))
+    premium = is_premium(user)
+    model, researcher_model = user_models(account, settings, premium=premium)
+    planner_model = user_planner_model(account, settings, premium=premium)
     simulator = prices.source == "simulator"
     return {
         "onboarded": bool(account.get("onboarded")),
@@ -254,6 +257,8 @@ def portfolio(
         "model_label": MODEL_LABELS.get(model, model),
         "researcher_model": researcher_model,
         "researcher_model_label": MODEL_LABELS.get(researcher_model, researcher_model),
+        "planner_model": planner_model,
+        "planner_model_label": MODEL_LABELS.get(planner_model, planner_model),
         "cash": _num(valued["cash"]),
         "portfolio_value": _num(value),
         "starting_cash": _num(start),
@@ -469,6 +474,7 @@ def _run_view(run: dict[str, Any], settings: Settings) -> dict[str, Any]:
         "trigger",
         "model",
         "researcher_model",
+        "planner_model",
         "created_at",
         "started_at",
         "finished_at",
@@ -612,6 +618,7 @@ def get_schedule(
         "config": cfg.model_dump() if cfg else None,
         "is_premium": premium,
         "models": _model_choices(settings, premium),
+        "planner_model": user_planner_model(account, settings, premium=premium, scheduled=True),
         "trader_model": trader_model,
         "researcher_model": researcher_model,
         "next_run": cfg.next_run() if cfg else None,
@@ -637,7 +644,7 @@ def put_schedule(
         raise HTTPException(status_code=403, detail=SCHEDULE_NEEDS_PREMIUM)
     limiter.check(user.user_id, "schedule_change")
     repo.get_account(user.user_id)
-    for chosen in (body.trader_model, body.researcher_model):
+    for chosen in (body.planner_model, body.trader_model, body.researcher_model):
         if chosen is not None:
             _check_model(settings, chosen, premium=True)
     body.updated_at = iso()
@@ -677,6 +684,7 @@ def get_user_settings(
         "use_many_models": settings.use_many_models,
         "is_premium": premium,
         "default_model": DEFAULT_MODEL,
+        "planner_model": user_planner_model(account, settings, premium=premium),
         "trader_model": trader_model,
         "researcher_model": researcher_model,
         "models": _model_choices(settings, premium),
@@ -686,6 +694,7 @@ def get_user_settings(
 
 
 class SettingsBody(BaseModel):
+    planner_model: str | None = None
     trader_model: str | None = None
     researcher_model: str | None = None
     pushover_user_key: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9]*$")
@@ -702,7 +711,7 @@ def put_user_settings(
     limiter.check(user.user_id, "settings_change")
     fields: dict[str, Any] = {}
     premium = is_premium(user)
-    for role in ("trader_model", "researcher_model"):
+    for role in ("planner_model", "trader_model", "researcher_model"):
         chosen = getattr(body, role)
         if chosen is not None:
             _check_model(settings, chosen, premium)

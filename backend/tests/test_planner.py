@@ -246,3 +246,24 @@ def test_run_now_for_a_standard_user_still_runs(repo, prices, onboarded, planner
     deps = _deps(repo, FakeLambdas())
     deps.premium = lambda _user: False
     assert run_planner(PlannerEvent(user_id=onboarded, trigger="run_now"), deps)["status"] == "succeeded"
+
+
+def test_the_planner_uses_the_users_planner_model(repo, prices, onboarded, planner_model, monkeypatch):
+    asked: list[tuple[str, str]] = []
+
+    def override(role: str, name: str) -> Any:
+        asked.append((role, name))
+        return planner_model
+
+    common.set_model_override(override)
+    monkeypatch.setenv("USE_MANY_MODELS", "true")
+    get_settings.cache_clear()
+    try:
+        repo.update_settings(onboarded, planner_model="deepseek.v3.2")
+        out = run_planner(PlannerEvent(user_id=onboarded), _deps(repo, FakeLambdas()))
+        assert out["status"] == "succeeded"
+        assert asked == [("planner", "deepseek.v3.2")]
+        assert repo.get_run(onboarded, out["run_id"])["planner_model"] == "deepseek.v3.2"
+    finally:
+        monkeypatch.delenv("USE_MANY_MODELS")
+        get_settings.cache_clear()

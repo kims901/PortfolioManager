@@ -15,6 +15,7 @@ vi.mock("@clerk/react", () => ({
 
 const settings = {
   use_many_models: true,
+  planner_model: "amazon.nova-2-lite",
   trader_model: "amazon.nova-2-lite",
   researcher_model: "amazon.nova-2-lite",
   models: [
@@ -28,6 +29,30 @@ const settings = {
 };
 
 describe("settings models", () => {
+  it("saves the planner model", async () => {
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).startsWith("/api/settings") && init?.method === "PUT")
+          return jsonResponse({ saved: ["planner_model"] });
+        return jsonResponse(settings);
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    renderWithProviders(<Settings />, "/settings");
+
+    const select = await screen.findByLabelText("Planner model");
+    expect(select).toHaveValue("amazon.nova-2-lite");
+    await userEvent.selectOptions(select, "openai.gpt-5.5");
+
+    await waitFor(() => {
+      const bodies = fetchMock.mock.calls
+        .filter((c) => c[1]?.method === "PUT")
+        .map((c) => JSON.parse(String(c[1]?.body)));
+      expect(bodies).toContainEqual({ planner_model: "openai.gpt-5.5" });
+    });
+    vi.unstubAllGlobals();
+  });
+
   it("saves the trader and researcher models separately", async () => {
     const fetchMock = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -68,7 +93,7 @@ describe("settings models", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows both dropdowns disabled when the app allows one model", async () => {
+  it("shows every dropdown disabled when the app allows one model", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
@@ -80,7 +105,8 @@ describe("settings models", () => {
       ),
     );
     renderWithProviders(<Settings />, "/settings");
-    expect(await screen.findByLabelText("Trader model")).toBeDisabled();
+    expect(await screen.findByLabelText("Planner model")).toBeDisabled();
+    expect(screen.getByLabelText("Trader model")).toBeDisabled();
     expect(screen.getByLabelText("Researcher model")).toBeDisabled();
     vi.unstubAllGlobals();
   });

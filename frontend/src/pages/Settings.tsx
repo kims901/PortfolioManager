@@ -64,6 +64,7 @@ export function Settings() {
 
   const saveSettings = useMutation({
     mutationFn: (body: {
+      planner_model?: string;
       trader_model?: string;
       researcher_model?: string;
       pushover_user_key?: string;
@@ -162,6 +163,23 @@ export function Settings() {
             on Amazon Bedrock. Changes apply from the next run. Scheduled runs
             use the models on the Schedule page.
           </p>
+          <div className="field">
+            <label htmlFor="planner-model">Planner model</label>
+            <select
+              id="planner-model"
+              value={s.planner_model}
+              disabled={!s.use_many_models || saveSettings.isPending}
+              onChange={(e) =>
+                saveSettings.mutate({ planner_model: e.target.value })
+              }
+            >
+              <ModelOptions models={s.models} />
+            </select>
+            <span className="hint">
+              Reads your strategy and results, and decides what to research
+              this run.
+            </span>
+          </div>
           <div className="field">
             <label htmlFor="trader-model">Trader model</label>
             <select

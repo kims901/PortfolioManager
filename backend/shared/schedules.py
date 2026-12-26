@@ -104,6 +104,7 @@ class ScheduleConfig(BaseModel):
     timezone: str = DEFAULT_TIMEZONE
     updated_at: str | None = None
     # Models for scheduled runs; the API checks them against what the user may pick.
+    planner_model: str | None = Field(default=None, max_length=64)
     trader_model: str | None = Field(default=None, max_length=64)
     researcher_model: str | None = Field(default=None, max_length=64)
 

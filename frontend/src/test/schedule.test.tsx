@@ -26,6 +26,36 @@ describe("schedule form", () => {
     });
   });
 
+  it("saves the planner, trader and researcher models for scheduled runs", async () => {
+    const onSave = vi.fn();
+    const models = [
+      { id: "amazon.nova-2-lite", label: "Amazon Nova 2 Lite", provider: "Amazon" },
+      { id: "deepseek.v3.2", label: "DeepSeek V3.2", provider: "DeepSeek" },
+    ];
+    renderWithProviders(
+      <ScheduleForm
+        initial={null}
+        presets={presets}
+        defaultMinutes={60}
+        onSave={onSave}
+        models={models}
+        plannerModel="amazon.nova-2-lite"
+        traderModel="amazon.nova-2-lite"
+        researcherModel="amazon.nova-2-lite"
+        isPremium
+      />,
+    );
+    await userEvent.selectOptions(screen.getByLabelText("Planner model for scheduled runs"), "deepseek.v3.2");
+    await userEvent.click(screen.getByRole("button", { name: "Save schedule" }));
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        planner_model: "deepseek.v3.2",
+        trader_model: "amazon.nova-2-lite",
+        researcher_model: "amazon.nova-2-lite",
+      }),
+    );
+  });
+
   it("falls back to the first preset when the daily one is missing", async () => {
     const onSave = vi.fn();
     renderWithProviders(<ScheduleForm initial={null} presets={presets.slice(1, 2)} defaultMinutes={60} onSave={onSave} isPremium />);

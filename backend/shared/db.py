@@ -107,6 +107,7 @@ class Repository:
                     "style": None,
                     "strategy": "",
                     "strategy_version": 0,
+                    "planner_model": None,
                     "trader_model": None,
                     "researcher_model": None,
                     "pushover_user_key": "",
@@ -135,7 +136,7 @@ class Repository:
         return _positions(self.get_account(user_id))
 
     def update_settings(self, user_id: str, **fields: Any) -> None:
-        allowed = {"trader_model", "researcher_model", "pushover_user_key", "schedule"}
+        allowed = {"planner_model", "trader_model", "researcher_model", "pushover_user_key", "schedule"}
         if not fields or set(fields) - allowed:
             raise ValueError("unsupported settings fields")
         names = {f"#f{i}": k for i, k in enumerate(fields)}
