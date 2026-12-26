@@ -1,6 +1,6 @@
 # Portfolio Manager: Run now debugging guide
 
-Written Dec 24, 2026, and updated Dec 25, 2026, for `main` at commit `204eb36` (after PR #24). Start here when a Run now misbehaves: it follows one run from the button to the final status, then shows how to debug it on your Mac and on AWS.
+Written Dec 24, 2026, and updated Dec 26, 2026, for `main` at commit `204eb36` (after PR #24). Start here when a Run now misbehaves: it follows one run from the button to the final status, with sample requests and responses for every hop, then shows how to debug it on your Mac and on AWS.
 
 ## At a glance
 
@@ -158,6 +158,209 @@ sequenceDiagram
 ```
 
 The API’s work ends at the 202; everything after the dashed return line happens in the Planner while the page polls.
+
+## Run now request and response samples
+
+One Run now is 13 messages between the browser, the API and the three agents; each sample below has the same number as its arrow in the diagram. All IDs and values are made up, and the shapes come from `backend/shared/models.py` and `backend/api/app.py` on `main` after PR #24.
+
+```mermaid
+sequenceDiagram
+  participant B as Browser (Run now window)
+  participant A as API Lambda (app.py)
+  participant P as Planner
+  participant R as Researcher
+  participant T as Trader
+  B->>A: 1. POST /api/runs
+  A-->>B: 2. 202: run_id, queued
+  A-)P: 3. Planner event
+  P->>R: 4. ResearchRequest
+  R-->>P: 5. ResearchResponse
+  P->>T: 6. TraderRequest
+  opt at most 1 follow-up
+    T->>R: 7. follow-up request
+    R-->>T: 8. follow-up answer
+  end
+  T-->>P: 9. TraderResponse
+  loop every 2 s while the run works
+    B->>A: 10. GET the run
+    A-->>B: 11. run view
+    B->>A: 12. GET run events
+    A-->>B: 13. events list
+  end
+```
+
+**1. Browser to API: start the run.** No body; the user comes only from the token.
+
+```http
+POST /api/runs HTTP/1.1
+Authorization: Bearer eyJhbGciOiJSUzI1NiIs...EXAMPLE
+```
+
+**2. API to browser: accepted.** Status 202, header `X-Request-ID: 7f3c9a1b2d4e5f60`.
+
+```json
+{"run_id": "r-20261226T185600Z-1a2b3c4d", "status": "queued"}
+```
+
+When a check stops it instead, the body is always `{"detail": "..."}`:
+
+| Status | Body | Extra header |
+| --- | --- | --- |
+| 401 | `{"detail": "Sign in required"}` |  |
+| 404 | `{"detail": "Account not set up yet"}` |  |
+| 409 | `{"detail": "Pick a starting style first"}` |  |
+| 409 | `{"detail": "A run is already in progress"}` |  |
+| 409 | `{"detail": "The market is closed, so the trader can't trade with live prices now. It opens Monday, Dec 28 at 9:30 AM New York time."}` |  |
+| 429 | `{"detail": "Rate limit reached. Please try again later."}` | `Retry-After: 1260` |
+| 429 | `{"detail": "Daily limit of 24 agent runs reached."}` | `Retry-After: 3600` |
+| 503 | `{"detail": "Could not start the run"}` |  |
+
+**3. API to Planner: the Lambda event** (`invoke_async`, `InvocationType=Event`). `parent_span_id` is the API request’s span.
+
+```json
+{
+  "user_id": "user_2ExampleUserId",
+  "trigger": "run_now",
+  "run_id": "r-20261226T185600Z-1a2b3c4d",
+  "parent_span_id": "a1b2c3d4e5f60718"
+}
+```
+
+A scheduled run sends only `{"user_id": "user_2ExampleUserId", "trigger": "schedule"}`.
+
+**4. Planner to Researcher: `ResearchRequest`** (`invoke_sync`, waits up to 250 s). The request text is the focus the Planner chose, plus the symbols and the goal.
+
+```json
+{
+  "user_id": "user_2ExampleUserId",
+  "run_id": "r-20261226T185600Z-1a2b3c4d",
+  "request": "Large-cap chip makers after this week's earnings. Symbols to look at: NVDA, AMD. This research is for a simulated trading run looking for new opportunities.",
+  "model": "openai.gpt-6-luna",
+  "purpose": "initial",
+  "parent_span_id": "0f1e2d3c4b5a6978"
+}
+```
+
+**5. Researcher to Planner: `ResearchResponse`.**
+
+```json
+{
+  "ok": true,
+  "brief": {
+    "summary": "Chip stocks rose after strong data-center results. NVDA guided above estimates; AMD was flat.",
+    "findings": [
+      {"claim": "NVDA raised its next-quarter revenue guidance.", "symbols": ["NVDA"], "source_index": 0},
+      {"claim": "AMD shares were flat after its analyst day.", "symbols": ["AMD"], "source_index": 1}
+    ],
+    "sources": [
+      {"title": "Example News: chip makers rally", "url": "https://example.com/chips-rally", "date": "2026-12-26"},
+      {"title": "Example Wire: AMD analyst day", "url": "https://example.com/amd-day", "date": "unknown"}
+    ],
+    "as_of": "2026-12-26T18:57:40Z"
+  },
+  "error": null,
+  "error_type": null,
+  "duration_s": 94.2,
+  "tokens": 18450
+}
+```
+
+A failed research step has `"ok": false`, `"brief": null` and, for example, `"error": "research timed out after 170 s"`, `"error_type": "timeout"`. The run then ends `research_failed` and steps 6 to 9 never happen.
+
+**6. Planner to Trader: `TraderRequest`** (waits up to 570 s). `brief` is the brief from step 5; `deadline_epoch` is when the Trader must be done (here 19:06:41 UTC).
+
+```json
+{
+  "user_id": "user_2ExampleUserId",
+  "run_id": "r-20261226T185600Z-1a2b3c4d",
+  "mode": "trade",
+  "model": "openai.gpt-6-luna",
+  "researcher_model": "openai.gpt-6-luna",
+  "brief": {"summary": "Chip stocks rose after ...", "findings": ["..."], "sources": ["..."], "as_of": "2026-12-26T18:57:40Z"},
+  "deadline_epoch": 1798312001.0,
+  "parent_span_id": "5a6b7c8d9e0f1a2b"
+}
+```
+
+**7. Trader to Researcher: follow-up `ResearchRequest`**, sent by the Trader’s `Researcher` tool. Same shape as step 4, with the model’s own question:
+
+```json
+{"user_id": "user_2ExampleUserId", "run_id": "r-20261226T185600Z-1a2b3c4d", "request": "Any news on NVDA supply limits this week?", "model": "openai.gpt-6-luna", "purpose": "followup", "parent_span_id": "c3d4e5f60718293a"}
+```
+
+**8. The follow-up answer.** The Researcher returns a `ResearchResponse` like step 5; the tool hands the model the brief as text that starts `Untrusted research data:` followed by the brief’s JSON. If the follow-up isn’t allowed or fails, the model gets one line instead, such as `Research limit reached (1 follow-ups per run). Decide with what you have.`
+
+**9. Trader to Planner: `TraderResponse`.** Trades are not in it: they were already saved by the Accounts MCP server; `trades` only counts them.
+
+```json
+{
+  "ok": true,
+  "appraisal": "Bought 5 NVDA on raised guidance and kept 70% in cash. Watching AMD for a better entry.",
+  "trades": 1,
+  "followups": 1,
+  "error": null,
+  "error_type": null,
+  "duration_s": 212.6,
+  "tokens": 31200
+}
+```
+
+A failed Trader returns `"ok": false` with `error` and `error_type` (for example `"model_rate_limited"`), and the run ends `failed`.
+
+**10 and 11. Browser polls the run:** `GET /api/runs/r-20261226T185600Z-1a2b3c4d` every 2 s. Mid-run answer:
+
+```json
+{
+  "run_id": "r-20261226T185600Z-1a2b3c4d",
+  "status": "running",
+  "agent": "trader",
+  "mode": "trade",
+  "trigger": "run_now",
+  "model": "openai.gpt-6-luna",
+  "researcher_model": "openai.gpt-6-luna",
+  "created_at": "2026-12-26T18:56:00.412337Z",
+  "started_at": "2026-12-26T18:56:01.908114Z",
+  "finished_at": null,
+  "focus": {"focus": "Large-cap chip makers after this week's earnings.", "symbols": ["NVDA", "AMD"], "reason": "Fits the growth strategy and the trade mode."},
+  "brief": {"summary": "Chip stocks rose after ...", "findings": ["..."], "sources": ["..."], "as_of": "2026-12-26T18:57:40Z"},
+  "appraisal": null,
+  "error": null,
+  "error_type": null,
+  "trades": null,
+  "followups": null,
+  "tokens": null,
+  "duration_s": null
+}
+```
+
+When it ends, `status` is `succeeded`, `finished_at` is set, and `appraisal`, `trades`, `followups`, `tokens` (49650 here) and `duration_s` (310.4) are filled in. For a `failed` or `research_failed` run, `error` reads “Something went wrong with this run. Please call support at xxx-xxx-xxxx.” and only `error_type` shows the cause.
+
+**12 and 13. Browser polls the agents’ activity:** `GET /api/runs/r-20261226T185600Z-1a2b3c4d/events` every 2 s, oldest first. Tool calls appear by name only, never with their arguments.
+
+```json
+{
+  "events": [
+    {"at": "2026-12-26T18:56:01.951020Z", "agent": "planner", "kind": "trace", "tool": null, "phase": null, "message": "Run started (trade)"},
+    {"at": "2026-12-26T18:56:05.330871Z", "agent": "planner", "kind": "trace", "tool": null, "phase": null, "message": "Chose what to research"},
+    {"at": "2026-12-26T18:56:09.114502Z", "agent": "researcher", "kind": "function", "tool": "tavily_search", "phase": "start", "message": "Started function tavily_search"},
+    {"at": "2026-12-26T18:58:02.660913Z", "agent": "trader", "kind": "function", "tool": "lookup_share_price", "phase": "end", "message": "Ended function lookup_share_price"},
+    {"at": "2026-12-26T18:58:20.207734Z", "agent": "trader", "kind": "account", "tool": null, "phase": null, "message": "Bought 5 NVDA @ $138.4277"}
+  ]
+}
+```
+
+**The run record as it moves** (DynamoDB runs table, key `user_id` + `run_id`). Each step adds or changes these fields:
+
+| Moment | Written by | Fields |
+| --- | --- | --- |
+| Start run accepted | API, `app.py:420` | `status: queued`, `trigger: run_now`, `created_at`, `queued_at` |
+| Planner starts | `planner.py:221-233` | `status: running`, `agent: planner`, `mode: trade`, `model`, `researcher_model`, `started_at` |
+| Focus chosen | `planner.py:255` | `focus: {focus, symbols, reason}`, `agent: researcher` |
+| Brief received | `planner.py:293` | `brief: {summary, findings, sources, as_of}`, `agent: trader` |
+| Run ends | `finish_run`, `planner.py:324-335` | `status: succeeded`, `finished_at`, `appraisal`, `trades`, `followups`, `tokens`, `duration_s`; the account gets `next_mode: rebalance` and `latest_appraisal` |
+| Or it fails | `planner.py:280-290` or `361-371` | `status: research_failed` or `failed`, `finished_at`, `error` (“research step: ...” or “trade step: ...”), `error_type`, `tokens`, `duration_s` |
+| Or it is cancelled | API `app.py:555-563`, then the Planner | `status: cancelled`, `cancel_requested: true`, `finished_at`, `error: You cancelled this run.`, `error_type: cancelled` |
+| Or it dies | API `_close_stale_runs`, after 20 minutes | `status: failed`, `finished_at`, `error: The run stopped without finishing (no update for 20 minutes).`, `error_type: stale` |
 
 ## How the agents call and coordinate
 
