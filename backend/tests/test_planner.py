@@ -259,11 +259,15 @@ def test_the_planner_uses_the_users_planner_model(repo, prices, onboarded, plann
     monkeypatch.setenv("USE_MANY_MODELS", "true")
     get_settings.cache_clear()
     try:
+        # Run now uses the Settings choice; a scheduled run uses the schedule's (here none, so the default).
         repo.update_settings(onboarded, planner_model="deepseek.v3.2")
-        out = run_planner(PlannerEvent(user_id=onboarded), _deps(repo, FakeLambdas()))
+        out = run_planner(PlannerEvent(user_id=onboarded, trigger="run_now"), _deps(repo, FakeLambdas()))
         assert out["status"] == "succeeded"
         assert asked == [("planner", "deepseek.v3.2")]
         assert repo.get_run(onboarded, out["run_id"])["planner_model"] == "deepseek.v3.2"
+        out = run_planner(PlannerEvent(user_id=onboarded, trigger="schedule"), _deps(repo, FakeLambdas()))
+        assert out["status"] == "succeeded"
+        assert asked[-1] == ("planner", "openai.gpt-6-luna")
     finally:
         monkeypatch.delenv("USE_MANY_MODELS")
         get_settings.cache_clear()
