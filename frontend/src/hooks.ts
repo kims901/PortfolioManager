@@ -1,11 +1,13 @@
 // Data hooks. Portfolio data refreshes every 30 s, only while the tab is visible
 // (TanStack Query pauses interval refetches in background tabs by default).
-// Activity polls every 3 s, and only while a run is active.
+// Activity polls every 3 s while a run is active and every 30 s otherwise, so a run that a
+// schedule starts shows up without a page refresh.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useApi,
   type Activity,
+  type ActiveRun,
   type Portfolio,
   type Run,
   type RunEvent,
@@ -41,12 +43,28 @@ export function useTrades(limit = 30) {
   });
 }
 
+// How often Activity polls: fast while a run works, slowly otherwise to notice scheduled runs.
+export function activityPollMs(activeRun: ActiveRun | null | undefined): number {
+  return activeRun ? ACTIVITY_POLL_MS : PORTFOLIO_REFRESH_MS;
+}
+
 export function useActivity() {
   const api = useApi();
+  const qc = useQueryClient();
   return useQuery({
     queryKey: ["activity"],
-    queryFn: () => api<Activity>("/api/activity?last_n=60"),
-    refetchInterval: (query) => (query.state.data?.active_run ? ACTIVITY_POLL_MS : false),
+    queryFn: async () => {
+      const before = qc.getQueryData<Activity>(["activity"])?.active_run;
+      const data = await api<Activity>("/api/activity?last_n=60");
+      // A run just ended (often a scheduled one): show its trades, value and strategy at once.
+      if (before && !data.active_run) {
+        for (const key of ["runs", "portfolio", "trades", "strategy", "schedule"]) {
+          void qc.invalidateQueries({ queryKey: [key] });
+        }
+      }
+      return data;
+    },
+    refetchInterval: (query) => activityPollMs(query.state.data?.active_run),
     refetchIntervalInBackground: false,
   });
 }

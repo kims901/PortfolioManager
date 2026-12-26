@@ -568,15 +568,18 @@ def cancel_run(
     if run.get("status") not in ACTIVE_STATUSES:
         raise HTTPException(status_code=409, detail="This run has already finished")
     with log_context(run_id=run_id):
-        repo.update_run(
+        cancelled = repo.update_run(
             user.user_id,
             run_id,
+            only_if="active",  # the run may have just finished; its own status then stands
             status="cancelled",
             cancel_requested=True,
             finished_at=iso(),
             error="You cancelled this run.",
             error_type="cancelled",
         )
+        if not cancelled:
+            raise HTTPException(status_code=409, detail="This run has already finished")
         Locks(repo).release(user.user_id, "run", run_id)
         repo.write_log(user.user_id, "trace", "Run cancelled", run_id=run_id)
         log.info("run cancelled by the user")

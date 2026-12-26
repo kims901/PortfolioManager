@@ -245,6 +245,28 @@ def test_a_run_cancelled_during_trading_keeps_its_status(repo, prices, onboarded
     assert out["status"] == run["status"] == "cancelled" and run["agent"] == "trader"
 
 
+def test_a_cancel_that_lands_as_the_run_finishes_keeps_the_run_cancelled(
+    repo, prices, onboarded, planner_model, monkeypatch
+):
+    """The user cancels after the Planner's last check: its final write must not turn the run back
+    into "succeeded" or flip the mode."""
+    monkeypatch.setattr(planner_module, "is_cancelled", lambda *_args: False)  # the Planner never sees it
+
+    class CancelAtTheEnd(FakeLambdas):
+        def __call__(self, function: str, payload: dict[str, Any], timeout: int) -> dict[str, Any]:
+            out = super().__call__(function, payload, timeout)
+            if function == get_settings().trader_function:
+                _cancel(repo, onboarded, payload["run_id"])
+            return out
+
+    out = run_planner(PlannerEvent(user_id=onboarded), _deps(repo, CancelAtTheEnd()))
+    run = repo.get_run(onboarded, out["run_id"])
+    assert out["status"] == run["status"] == "cancelled"
+    assert int(run["tokens"]) == 30  # the counts are still saved
+    assert repo.get_account(onboarded)["next_mode"] == "trade"  # no mode flip
+    assert Locks(repo).holder(onboarded, "run") is None
+
+
 def test_scheduled_run_for_a_standard_user_is_skipped_and_the_schedule_paused(repo, prices, onboarded):
     fake = FakeLambdas()
     deleted: list[str] = []

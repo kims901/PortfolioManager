@@ -128,6 +128,7 @@ def run_cycles(runs: int = 2, user_id: str = "user_local_demo") -> list[dict[str
         from backend.shared.local_infra import create_bucket, create_tables
         from backend.shared.memory_store import MemoryStore, memory_key
         from backend.shared.models import PlannerEvent, ResearchRequest, TraderRequest
+        from backend.shared.strategy_guard import GuardVerdict
         from backend.shared.styles import STYLES
 
         get_settings.cache_clear()
@@ -151,7 +152,15 @@ def run_cycles(runs: int = 2, user_id: str = "user_local_demo") -> list[dict[str
         def trader_handler(event: dict[str, Any]) -> dict[str, Any]:
             req = TraderRequest.model_validate(event)
             # The follow-up research runs in a worker thread, so it needs its own event loop.
-            resp = asyncio.run(trader.run_trader(req, repo, invoke=lambda fn, payload, _t: researcher_handler(payload)))
+            # The scripted strategy change passes a stand-in guardrail (the real one calls Bedrock).
+            resp = asyncio.run(
+                trader.run_trader(
+                    req,
+                    repo,
+                    invoke=lambda fn, payload, _t: researcher_handler(payload),
+                    guard=lambda _text: GuardVerdict(category="ok"),
+                )
+            )
             return resp.model_dump(mode="json")
 
         invoke.register_local(settings.researcher_function, researcher_handler)

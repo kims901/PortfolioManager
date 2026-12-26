@@ -1,6 +1,7 @@
 """Trader Lambda: Accounts, Push Notification and Market Data MCP servers, plus the
 reference's "Researcher" tool for follow-up questions (at most MAX_FOLLOWUP_RESEARCH per run, never
-overlapping). Trades or holds, sends a push summary, and ends with a short appraisal.
+overlapping) and the change_strategy tool, which runs here so every change the trader makes passes
+the strategy guardrails. Trades or holds, sends a push summary, and ends with a short appraisal.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from backend.agents.templates import (
     trade_message,
     trader_instructions,
 )
+from backend.mcp_servers.accounts_service import AccountsService
 from backend.shared.config import (
     MAX_FOLLOWUP_RESEARCH,
     MODEL_CALL_TIMEOUT_S,
@@ -48,6 +50,7 @@ from backend.shared.observability import (
     user_ref,
 )
 from backend.shared.portfolio import facts_text, performance_facts
+from backend.shared.strategy_guard import GuardVerdict, check_strategy
 
 log = setup_logging()
 
@@ -104,17 +107,35 @@ class FollowUpResearch:
         return researcher
 
 
+def strategy_tool(service: AccountsService) -> FunctionTool:
+    """The trader's change_strategy tool. The new text passes the strategy guardrails before it is saved."""
+
+    @function_tool(name_override="change_strategy")
+    async def change_strategy(strategy: str, reason: str) -> str:
+        """At your discretion, if you choose to, call this to change your investment strategy for the future.
+
+        Args:
+            strategy: The full text of your new strategy, in plain words (no web addresses)
+            reason: A short reason for the change, based on how your trades have performed
+        """
+        result = await asyncio.to_thread(service.change_strategy, strategy, reason)
+        return result.model_dump_json()
+
+    return change_strategy
+
+
 async def run_trader(
     req: TraderRequest,
     repo: Repository,
     server_factory: Callable[[str, str], list[Any]] = trader_servers,
     invoke: Callable[..., dict[str, Any]] = invoke_sync,
+    guard: Callable[[str], GuardVerdict] = check_strategy,
 ) -> TraderResponse:
     with (
         log_context(run_id=req.run_id, user=user_ref(req.user_id), component="trader", mode=req.mode),
         span("trade", parent_span_id=req.parent_span_id, model=req.model) as step,
     ):
-        resp = await _run_trader(req, repo, server_factory, invoke)
+        resp = await _run_trader(req, repo, server_factory, invoke, guard)
         step.update(
             tokens=resp.tokens,
             trades=resp.trades,
@@ -130,6 +151,7 @@ async def _run_trader(
     repo: Repository,
     server_factory: Callable[[str, str], list[Any]],
     invoke: Callable[..., dict[str, Any]],
+    guard: Callable[[str], GuardVerdict],
 ) -> TraderResponse:
     started = time.monotonic()
     followups = FollowUpResearch(req, invoke)
@@ -138,7 +160,9 @@ async def _run_trader(
     try:
         account = repo.get_account(req.user_id)
         strategy = str(account.get("strategy") or "")
-        facts = facts_text(performance_facts(repo, req.user_id, get_price_service()))
+        prices = get_price_service()
+        facts = facts_text(performance_facts(repo, req.user_id, prices))
+        accounts = AccountsService(repo, prices, req.user_id, req.run_id, guard=guard)
         live = market_is_live()
         message = (trade_message if req.mode == "trade" else rebalance_message)(strategy, facts, req.brief, live)
         budget = max(30.0, req.deadline_epoch - time.time() - 20)
@@ -148,7 +172,7 @@ async def _run_trader(
                 name="Trader",
                 instructions=trader_instructions(live),
                 model=resolve_model("trader", req.model),
-                tools=[followups.tool()],
+                tools=[followups.tool(), strategy_tool(accounts)],
                 mcp_servers=servers,
                 model_settings=ModelSettings(parallel_tool_calls=False, timeout=MODEL_CALL_TIMEOUT_S),
             )

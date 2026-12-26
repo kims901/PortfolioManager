@@ -11,7 +11,7 @@ import hashlib
 import secrets
 import time
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 import boto3
 from boto3.dynamodb.conditions import Key
@@ -438,17 +438,39 @@ class Repository:
     def put_run(self, user_id: str, run_id: str, **fields: Any) -> None:
         self.runs.put_item(Item=ddb_safe({"user_id": user_id, "run_id": run_id, "created_at": iso(), **fields}))
 
-    def update_run(self, user_id: str, run_id: str, **fields: Any) -> None:
+    def update_run(
+        self, user_id: str, run_id: str, only_if: Literal["active", "not_cancelled"] | None = None, **fields: Any
+    ) -> bool:
+        """Set fields on a run. ``only_if`` makes the write conditional, so a cancel and a run's own
+        final status can't overwrite each other: "active" writes only while the run is queued or
+        running (the user's cancel), "not_cancelled" only if the user hasn't asked to cancel it (the
+        Planner's final status). Returns False when the condition stopped the write."""
         if not fields:
-            return
+            return True
         names = {f"#f{i}": k for i, k in enumerate(fields)}
         values = {f":v{i}": ddb_safe(v) for i, v in enumerate(fields.values())}
-        self.runs.update_item(
-            Key={"user_id": user_id, "run_id": run_id},
-            UpdateExpression="SET " + ", ".join(f"#f{i} = :v{i}" for i in range(len(fields))),
-            ExpressionAttributeNames=names,
-            ExpressionAttributeValues=values,
-        )
+        kwargs: dict[str, Any] = {}
+        if only_if == "active":
+            names["#status"] = "status"
+            values.update({":queued": "queued", ":running": "running"})
+            kwargs["ConditionExpression"] = "#status IN (:queued, :running)"
+        elif only_if == "not_cancelled":
+            names["#cancel"] = "cancel_requested"  # set by the API's cancel, never cleared
+            values[":yes"] = True
+            kwargs["ConditionExpression"] = "attribute_not_exists(#cancel) OR #cancel <> :yes"
+        try:
+            self.runs.update_item(
+                Key={"user_id": user_id, "run_id": run_id},
+                UpdateExpression="SET " + ", ".join(f"#f{i} = :v{i}" for i in range(len(fields))),
+                ExpressionAttributeNames=names,
+                ExpressionAttributeValues=values,
+                **kwargs,
+            )
+        except ClientError as e:
+            if only_if and e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return False
+            raise
+        return True
 
     def get_run(self, user_id: str, run_id: str) -> dict[str, Any] | None:
         return self.runs.get_item(Key={"user_id": user_id, "run_id": run_id}).get("Item")
@@ -457,9 +479,14 @@ class Repository:
         resp = self.runs.query(KeyConditionExpression=Key("user_id").eq(user_id), ScanIndexForward=False, Limit=limit)
         return resp.get("Items", [])
 
-    def finish_run(self, user_id: str, run_id: str, success: bool, next_mode: str | None, **fields: Any) -> None:
-        """Record the final status; switch the mode only after a successful run."""
-        self.update_run(user_id, run_id, finished_at=iso(), **fields)
+    def finish_run(self, user_id: str, run_id: str, success: bool, next_mode: str | None, **fields: Any) -> bool:
+        """Record the final status; switch the mode only after a successful run. A run the user
+        cancelled meanwhile stays cancelled (no mode flip): only its counts are saved, and the
+        result is False."""
+        if not self.update_run(user_id, run_id, only_if="not_cancelled", finished_at=iso(), **fields):
+            counts = {k: fields[k] for k in ("trades", "followups", "tokens", "duration_s") if k in fields}
+            self.update_run(user_id, run_id, **counts)
+            return False
         if success and next_mode:
             self.accounts.update_item(
                 Key={"user_id": user_id},
@@ -470,6 +497,7 @@ class Repository:
                     ":r": run_id,
                 },
             )
+        return True
 
     # ------------------------------------------------------------------ logs
 

@@ -23,12 +23,17 @@ from backend.shared.limits import LimitExceeded, Locks, RateLimiter
 from backend.shared.memory_store import MemoryBusy, MemoryConflict, MemoryStore, memory_key
 from backend.shared.portfolio import facts_text, performance_facts
 from backend.shared.schedules import ScheduleConfig, ScheduleError, min_cron_gap_minutes, validate_cron
+from backend.shared.strategy_guard import GuardVerdict
 
 # ---------------------------------------------------------------- strategy and performance
 
 
+def _allow(_text: str) -> GuardVerdict:
+    return GuardVerdict(category="ok")
+
+
 def test_strategy_history_keeps_every_version_with_reason(repo, prices, onboarded):
-    svc = AccountsService(repo, prices, onboarded, "r-7")
+    svc = AccountsService(repo, prices, onboarded, "r-7", guard=_allow)
     assert svc.change_strategy("New plan", "").ok is False  # reason is required
     assert svc.change_strategy("", "why").ok is False
     assert svc.change_strategy("x" * 5000, "why").ok is False
@@ -42,7 +47,7 @@ def test_strategy_history_keeps_every_version_with_reason(repo, prices, onboarde
 
 
 def test_performance_facts_are_calculated_in_code(repo, prices, onboarded):
-    svc = AccountsService(repo, prices, onboarded, "r-1")
+    svc = AccountsService(repo, prices, onboarded, "r-1", guard=_allow)
     svc.trade("buy", "AAPL", 10, "buy apple")
     svc.trade("buy", "MSFT", 5, "buy msft")
     prices.prices["AAPL"] = Decimal("110")

@@ -1,7 +1,8 @@
 """Accounts MCP server (ported from the reference accounts_server.py).
 
 Started by the Trader Lambda as a stdio subprocess with PM_USER_ID and PM_RUN_ID
-in its environment. Tools return structured results.
+in its environment. Tools return structured results. The trader's change_strategy tool is not
+here: it runs in the Trader Lambda itself (agents/trader.py), which can call the guardrails.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from backend.mcp_servers.accounts_service import AccountsService
 from backend.shared.config import MAX_QUANTITY
 from backend.shared.db import Repository
 from backend.shared.market_data import get_price_service
-from backend.shared.models import StrategyChangeResult, TradeResult
+from backend.shared.models import TradeResult
 
 mcp = MCPServer("accounts_server")
 
@@ -66,17 +67,6 @@ async def sell_shares(symbol: str, quantity: Quantity, rationale: str) -> TradeR
         rationale: Why you are selling and how it fits your strategy
     """
     return service().trade("sell", symbol, quantity, rationale)
-
-
-@mcp.tool()
-async def change_strategy(strategy: str, reason: str) -> StrategyChangeResult:
-    """At your discretion, if you choose to, call this to change your investment strategy for the future.
-
-    Args:
-        strategy: The full text of your new strategy
-        reason: A short reason for the change, based on how your trades have performed
-    """
-    return service().change_strategy(strategy, reason)
 
 
 @mcp.resource("accounts://account")

@@ -99,7 +99,7 @@ This is a client-side guard for a good experience only. The real protection is t
 | --- | --- | --- |
 | `usePortfolio` | `GET /api/portfolio` | Every 30 s, only while the tab is visible |
 | `useTrades(limit)` | `GET /api/trades?limit=30` | Every 30 s, tab visible |
-| `useActivity` | `GET /api/activity?last_n=60` | Every 3 s, but only while `active_run` is set |
+| `useActivity` | `GET /api/activity?last_n=60` | Every 3 s while `active_run` is set, every 30 s otherwise (so a scheduled run shows up); when a run ends it refreshes runs, portfolio, trades, strategy and schedule |
 | `useRuns` | `GET /api/runs?limit=20` | Every 3 s while a run is active |
 | `useStrategy`, `useSchedule`, `useSettings` | `GET /api/strategy`, `/api/schedule`, `/api/settings` | On load and after related saves |
 | `useRunNow` | `POST /api/runs` | Takes the mode for this run (sent as `{ mode }`); invalidates activity, runs and portfolio |
