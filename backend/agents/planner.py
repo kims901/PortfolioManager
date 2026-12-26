@@ -223,7 +223,7 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
             status = "skipped_limit"
             return record(status, error=str(e))
 
-        fields = {
+        fields: dict[str, Any] = {
             "status": "running",
             "agent": "planner",  # which agent is working now; the Run now overlay shows it
             "mode": mode,
