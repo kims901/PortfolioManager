@@ -97,14 +97,14 @@ This is a client-side guard for a good experience only. The real protection is t
 
 | Hook | Calls | Refresh rule |
 | --- | --- | --- |
-| `usePortfolio` | `GET /api/portfolio` | Every 30 s, only while the tab is visible |
-| `useTrades(limit)` | `GET /api/trades?limit=30` | Every 30 s, tab visible |
-| `useActivity` | `GET /api/activity?last_n=60` | Every 3 s, but only while `active_run` is set |
-| `useRuns` | `GET /api/runs?limit=20` | Every 3 s while a run is active |
+| `usePortfolio` | `GET /api/portfolio` | Every 30 s, only while the tab is visible and no run is active (a run's end refreshes it) |
+| `useTrades(limit)` | `GET /api/trades?limit=30` | Every 30 s, tab visible, paused during a run |
+| `useActivity` | `GET /api/activity?last_n=60` | Every 20 s, but only while `active_run` is set; when the run ends it refreshes portfolio and trades |
+| `useRuns` | `GET /api/runs?limit=20` | Every 20 s while a run is active |
 | `useStrategy`, `useSchedule`, `useSettings` | `GET /api/strategy`, `/api/schedule`, `/api/settings` | On load and after related saves |
 | `useRunNow` | `POST /api/runs` | Takes the mode for this run (sent as `{ mode }`); invalidates activity, runs and portfolio |
-| `useRun` | `GET /api/runs/{id}` | Polls every 2 s until the run ends, then refreshes the dashboard data (for the Run now overlay) |
-| `useRunEvents` | `GET /api/runs/{id}/events` | Polls every 2 s with the run while it works, for the agent activity feeds |
+| `useRun` | `GET /api/runs/{id}` | Polls every 15 s until the run ends, then refreshes the dashboard data (for the Run now overlay) |
+| `useRunEvents` | `GET /api/runs/{id}/events` | Polls every 15 s with the run while it works, for the agent activity feeds |
 | `useCancelRun` | `POST /api/runs/{id}/cancel` | Puts the cancelled run in the cache and invalidates activity, runs, portfolio and trades |
 | `useSaveSchedule`, `useDeleteSchedule` | `PUT` and `DELETE /api/schedule` | Invalidates schedule |
 
@@ -196,4 +196,4 @@ There are no tests yet for Strategy, StylePicker’s save flow, Reset or Delete,
 - **Clerk and your domain**: the Clerk instance has to accept the CloudFront domain the site is served from, or sign-in won’t complete there even though it worked on `localhost`.
 - **Deep links**: refreshing on `/home` works because a CloudFront Function in `infra/frontend.yaml` serves `index.html` for any path without a file extension, except under `/api/`.
 - **Caching**: the deploy uploads `dist/assets/` (file names include a content hash) with a one-year immutable cache, and everything else, including `index.html`, with `no-cache`. A new deploy is picked up on the next page load without a CloudFront invalidation for the bundles.
-- **Polling cost**: with a tab open, the app calls `/api/portfolio` and `/api/trades` every 30 seconds, and `/api/activity` and `/api/runs` every 3 seconds only during a run. Background tabs stop polling.
+- **Polling cost**: with a tab open, the app calls `/api/portfolio` and `/api/trades` every 30 seconds while no run is active. During a run it calls `/api/activity` and `/api/runs` every 20 seconds, and the Run now window polls the run and its events every 15 seconds, so one tab watching a run sends about 11 requests a minute plus a few one-off refreshes, under the API's per-user limit of 25 (`API_REQUESTS_PER_MINUTE`). Data is fresh for 30 seconds, so returning to the tab refetches only older data. Background tabs stop polling.

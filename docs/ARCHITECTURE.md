@@ -132,8 +132,9 @@ never lost or doubled.
   2. API Gateway throttling for the whole API (25 a second, burst 50), tighter for Run now and
      schedule changes, and 5 a second for the public health check.
   3. Per-user limits in the API, stored in the DynamoDB limits table: every signed-in request
-     counts against `API_REQUESTS_PER_MINUTE` (120 by default, about four times what the site
-     uses while a run is being watched), plus Run now per hour, schedule and settings changes,
+     counts against `API_REQUESTS_PER_MINUTE` (25 by default; one tab watching a run with the Run
+     now window open sends about 11 polls a minute plus a few one-off refreshes, see
+     `src/hooks.ts`), plus Run now per hour, schedule and settings changes,
      resets and the daily cap on agent runs. A limit answers 429 with `Retry-After`.
   The first two protect the service as a whole; the third stops one user, or one leaked token,
   from using up the shared budget for everyone else.

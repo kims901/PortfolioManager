@@ -69,7 +69,7 @@ minimum permissions (`contents: read`, plus `id-token: write` only for the deplo
 | `RUN_EVEN_WHEN_MARKET_IS_CLOSED` | false | When false, the Planner stops before any LLM call if NYSE is closed (simulator mode is always open) |
 | `USE_MANY_MODELS` | true | When true, each user picks a planner, a trader and a researcher model in Settings (Amazon, OpenAI or DeepSeek models on Bedrock). When false, everyone uses OpenAI GPT-6 Luna for all three. Premium rules are under "Amazon Bedrock" |
 | `DAILY_RUN_CAP` | 24 | Agent runs per user per UTC day |
-| `API_REQUESTS_PER_MINUTE` | 120 | Signed-in API requests per user per minute (429 after that); 0 turns it off |
+| `API_REQUESTS_PER_MINUTE` | 25 | Signed-in API requests per user per minute (429 after that); 0 turns it off |
 | `ENABLE_WAF`, `WAF_RATE_LIMIT` | true, 1000 | Per-IP rate rule on CloudFront (requests per 5 minutes) |
 | `AGENT_RESERVED_CONCURRENCY` | 0 | Reserved concurrency on agent Lambdas; 0 is off |
 | `USE_CLOUDFRONT_FREE_PLAN` | true | Subscribe the distribution to CloudFront's free flat-rate plan (WAF included, so no WAF bill). Needs `ENABLE_WAF`; drops the AWS IP reputation rule, which the plan doesn't allow. Set false if your account can't use the plan |

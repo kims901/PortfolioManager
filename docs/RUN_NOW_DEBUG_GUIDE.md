@@ -4,7 +4,7 @@ Written Dec 24, 2026, and updated Dec 25, 2026, for `main` at commit `204eb36` (
 
 ## At a glance
 
-A run takes two clicks: **Run now** opens the Run now window, and **Start run** in that window sends the request. The API answers in about a second with a run ID; all the agent work happens afterwards in the Planner Lambda while the window polls the run every 2 seconds. Line numbers below are for `main` at commit `204eb36` (after PR #24).
+A run takes two clicks: **Run now** opens the Run now window, and **Start run** in that window sends the request. The API answers in about a second with a run ID; all the agent work happens afterwards in the Planner Lambda while the window polls the run every 15 seconds. Line numbers below are for `main` at commit `204eb36` (after PR #24).
 
 1. **Browser** sends `POST /api/runs` with a Clerk token when you press Start run (`Home.tsx`, `RunOverlay.tsx`, `hooks.ts`, `api.ts`).
 2. **API Lambda** checks the token, the per-user limits and onboarding, closes runs that died without finishing, checks the run lock and market hours, saves a `queued` run, starts the Planner without waiting, and answers 202.
@@ -36,7 +36,7 @@ Each row is one step in the order it runs; the last column is what you see when 
 | # | Where | What happens | When it stops here |
 | --- | --- | --- | --- |
 | 6 | `backend/api/handler.py:9`, `backend/api/app.py:92-123` `observe` | Mangum hands the request to FastAPI. The middleware sets `request_id` (also returned as `X-Request-ID`) and writes one `request` access line with route, status and duration. | Unexpected error: 500 “Something went wrong. Reference: \<request\_id>” and a traceback in the API log |
-| 7 | `backend/api/deps.py:71-92` `current_user`, `backend/shared/auth.py:61-92` `verify` | Checks the token again (RS256, audience, issuer, `azp`, `sub` starts with `user_`), reads the `premium` claim, then counts the request against `API_REQUESTS_PER_MINUTE` (120). | 401 “Sign in required” (log line `sign-in rejected` with the reason); 429 “Too many requests” |
+| 7 | `backend/api/deps.py:71-92` `current_user`, `backend/shared/auth.py:61-92` `verify` | Checks the token again (RS256, audience, issuer, `azp`, `sub` starts with `user_`), reads the `premium` claim, then counts the request against `API_REQUESTS_PER_MINUTE` (25). | 401 “Sign in required” (log line `sign-in rejected` with the reason); 429 “Too many requests” |
 | 8 | `app.py:407-409` | Account must be onboarded. | 409 “Pick a starting style first” |
 | 9 | `app.py:410`, `_close_stale_runs` 161-173 | Any of the 3 newest runs still `queued` or `running` after 20 minutes without progress is marked `failed`, `error_type=stale`. |  |
 | 10 | `app.py:411-412`, `_active_run` 154-158 | No run lock held, and no recent run still `queued` or `running`. | 409 “A run is already in progress” |
@@ -74,9 +74,9 @@ Each of these steps is explained in the next section. Run now does no model or p
 
 | # | Where | What happens |
 | --- | --- | --- |
-| 31 | `hooks.ts:102-120` `useRun` | `GET /api/runs/{run_id}` every 2 s until the run is over. The window draws each agent’s card from the run’s `status` and `agent` (`RunOverlay.tsx:39-56`). When the run ends it refreshes activity, runs, portfolio, trades and strategy. |
-| 32 | `hooks.ts:123-133` `useRunEvents`, `app.py:517-537` | `GET /api/runs/{run_id}/events` every 2 s while the run works: the run’s activity lines tagged with an agent (tool names, model calls, trades, Planner steps), shown in each agent card. |
-| 33 | `hooks.ts:43-51, 82-91` | `GET /api/activity?last_n=60` and `GET /api/runs?limit=20` every 3 s while `active_run` is set. |
+| 31 | `hooks.ts:102-120` `useRun` | `GET /api/runs/{run_id}` every 15 s until the run is over. The window draws each agent’s card from the run’s `status` and `agent` (`RunOverlay.tsx:39-56`). When the run ends it refreshes activity, runs, portfolio, trades and strategy. |
+| 32 | `hooks.ts:123-133` `useRunEvents`, `app.py:517-537` | `GET /api/runs/{run_id}/events` every 15 s while the run works: the run’s activity lines tagged with an agent (tool names, model calls, trades, Planner steps), shown in each agent card. |
+| 33 | `hooks.ts:43-51, 82-91` | `GET /api/activity?last_n=60` and `GET /api/runs?limit=20` every 20 s while `active_run` is set. |
 | 34 | `hooks.ts:153-163`, `app.py:540-567` `cancel_run` | **Cancel run**: `POST /api/runs/{run_id}/cancel` marks the run `cancelled` (`cancel_requested=True`), frees the lock and logs “Run cancelled”. |
 
 For a `failed` or `research_failed` run, the API replaces the technical `error` with “Something went wrong with this run. Please call support at …” (`_user_error`, `app.py:455-460`); only `stale` and `cancelled` errors are shown as they are. The real error stays in the run record in DynamoDB and in the logs, and `error_type` is still returned.
@@ -110,7 +110,7 @@ When the run’s status is no longer `queued` or `running`, polling stops, the w
 7. **Lines 419-420, save the run.** `new_id("r-")` makes an ID that sorts by time (`r-20261225T032201Z-1a2b3c4d`), which is why “the 3 newest runs” above can be read straight off the runs table. The run is saved as `queued` with `trigger=run_now` before the Planner starts, so the page’s first poll already shows it and the Planner finds the row to update.
 8. **Lines 421-424, start the Planner.** `invoke_async` sends the payload `{user_id, trigger, run_id}` with `InvocationType=Event`, so AWS queues it and answers at once (locally it starts a thread). The user ID comes only from the verified token. `log_context(run_id=...)` stamps the run ID on the log lines written during the call, which is how the API’s part shows up in a Logs Insights query by run ID.
 9. **Lines 425-428, if the Planner can’t be started.** The error and traceback are logged, the run is saved as `failed` with “Could not start the run” so it doesn’t block the next click, and the browser gets 503.
-10. **Line 429, done.** Returns `{"run_id": ..., "status": "queued"}` with status 202. The page then refreshes its activity, runs and portfolio queries and polls every 3 s until the run finishes.
+10. **Line 429, done.** Returns `{"run_id": ..., "status": "queued"}` with status 202. The page then refreshes its activity, runs and portfolio queries and polls every 20 s until the run finishes.
 
 **Why the checks come in this order:** the free, read-only checks run first (account, stale runs, lock, market), so a click that can’t start a run doesn’t use up one of the 6 hourly Run nows. The run record is written before the Planner is invoked, and marked `failed` if the invoke fails, so a failed start never leaves a `queued` run behind; a run that dies later is closed by the stale check in step 2.
 
@@ -149,7 +149,7 @@ sequenceDiagram
   P->>D: run lock, status=running, agent=planner
   Note over P: focus, research, trade (next diagram)
   P->>D: finish_run, release lock
-  loop every 2 s until the run is over
+  loop every 15 s until the run is over
     B->>A: GET /api/runs/RUN_ID and /events
     A->>D: read the run + its log lines
     A-->>B: status, agent, events
