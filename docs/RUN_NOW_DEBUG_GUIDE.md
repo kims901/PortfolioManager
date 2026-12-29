@@ -36,7 +36,7 @@ Each row is one step in the order it runs; the last column is what you see when 
 | # | Where | What happens | When it stops here |
 | --- | --- | --- | --- |
 | 6 | `backend/api/handler.py:9`, `backend/api/app.py:92-123` `observe` | Mangum hands the request to FastAPI. The middleware sets `request_id` (also returned as `X-Request-ID`) and writes one `request` access line with route, status and duration. | Unexpected error: 500 “Something went wrong. Reference: \<request\_id>” and a traceback in the API log |
-| 7 | `backend/api/deps.py:71-92` `current_user`, `backend/shared/auth.py:61-92` `verify` | Checks the token again (RS256, audience, issuer, `azp`, `sub` starts with `user_`), reads the `premium` claim, then counts the request against `API_REQUESTS_PER_MINUTE` (120). | 401 “Sign in required” (log line `sign-in rejected` with the reason); 429 “Too many requests” |
+| 7 | `backend/api/deps.py:71-92` `current_user`, `backend/shared/auth.py:61-92` `verify` | Checks the token again (RS256, audience, issuer, `azp`, `sub` starts with `user_`), reads the `premium` claim, then counts the request against `API_REQUESTS_PER_MINUTE` (100). | 401 “Sign in required” (log line `sign-in rejected` with the reason); 429 “Too many requests” |
 | 8 | `app.py:407-409` | Account must be onboarded. | 409 “Pick a starting style first” |
 | 9 | `app.py:410`, `_close_stale_runs` 161-173 | Any of the 3 newest runs still `queued` or `running` after 20 minutes without progress is marked `failed`, `error_type=stale`. |  |
 | 10 | `app.py:411-412`, `_active_run` 154-158 | No run lock held, and no recent run still `queued` or `running`. | 409 “A run is already in progress” |

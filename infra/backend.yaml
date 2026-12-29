@@ -55,7 +55,7 @@ Parameters:
     MinValue: 1
   ApiRequestsPerMinute:
     Type: Number
-    Default: 120
+    Default: 100
     MinValue: 0
     Description: Signed-in API requests each user may make per minute (checked in the API). 0 turns it off.
   AgentReservedConcurrency:
