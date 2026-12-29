@@ -1,8 +1,11 @@
 // Data hooks. Portfolio data refreshes every 30 s, only while the tab is visible
-// (TanStack Query pauses interval refetches in background tabs by default).
-// Activity polls every 3 s, and only while a run is active.
+// (TanStack Query pauses interval refetches in background tabs by default), and pauses
+// while a run works: the run's end refreshes it. Activity polls every 20 s, and only
+// while a run is active; the Run now window polls the run and its events every 15 s.
+// One tab watching a run stays near 20 requests a minute, under the API's per-user
+// limit of 25 (API_REQUESTS_PER_MINUTE).
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useApi,
   type Activity,
@@ -19,33 +22,49 @@ import {
 } from "./api";
 
 export const PORTFOLIO_REFRESH_MS = 30_000;
-export const ACTIVITY_POLL_MS = 3_000;
+export const ACTIVITY_POLL_MS = 20_000;
+
+// Portfolio and trades refresh on a timer only while no run is active.
+function refreshUnlessRunning(qc: QueryClient) {
+  return () => (qc.getQueryData<Activity>(["activity"])?.active_run ? false : PORTFOLIO_REFRESH_MS);
+}
 
 export function usePortfolio() {
   const api = useApi();
+  const qc = useQueryClient();
   return useQuery({
     queryKey: ["portfolio"],
     queryFn: () => api<Portfolio>("/api/portfolio"),
-    refetchInterval: PORTFOLIO_REFRESH_MS,
+    refetchInterval: refreshUnlessRunning(qc),
     refetchIntervalInBackground: false,
   });
 }
 
 export function useTrades(limit = 30) {
   const api = useApi();
+  const qc = useQueryClient();
   return useQuery({
     queryKey: ["trades", limit],
     queryFn: () => api<Trade[]>(`/api/trades?limit=${limit}`),
-    refetchInterval: PORTFOLIO_REFRESH_MS,
+    refetchInterval: refreshUnlessRunning(qc),
     refetchIntervalInBackground: false,
   });
 }
 
 export function useActivity() {
   const api = useApi();
+  const qc = useQueryClient();
   return useQuery({
     queryKey: ["activity"],
-    queryFn: () => api<Activity>("/api/activity?last_n=60"),
+    queryFn: async () => {
+      const wasRunning = !!qc.getQueryData<Activity>(["activity"])?.active_run;
+      const activity = await api<Activity>("/api/activity?last_n=60");
+      // A run just ended (a scheduled one too): portfolio and trades start refreshing again.
+      if (wasRunning && !activity.active_run) {
+        for (const key of ["portfolio", "trades"]) void qc.invalidateQueries({ queryKey: [key] });
+      }
+      return activity;
+    },
     refetchInterval: (query) => (query.state.data?.active_run ? ACTIVITY_POLL_MS : false),
     refetchIntervalInBackground: false,
   });
@@ -96,9 +115,9 @@ export function isRunOver(status: string | undefined): boolean {
   return !!status && status !== "queued" && status !== "running";
 }
 
-export const RUN_POLL_MS = 2_000;
+export const RUN_POLL_MS = 15_000;
 
-// One run, polled every 2 s until it ends (for the Run now overlay). When it ends, the
+// One run, polled every 15 s until it ends (for the Run now overlay). When it ends, the
 // dashboard's data is refreshed so new trades and the new value show at once.
 export function useRun(runId: string | null) {
   const api = useApi();

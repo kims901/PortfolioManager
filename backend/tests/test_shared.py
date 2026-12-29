@@ -446,8 +446,8 @@ def test_jwt_template_carries_the_premium_claim():
 
 def test_per_minute_request_limit_clears_what_one_tab_sends_and_matches_every_default():
     """The default per-user limit stays just above the busiest the site gets: one tab with the
-    Run now window open during a run (activity every 3 s; the run and its events every 2 s;
-    portfolio and trades every 30 s), plus a few one-off refreshes when a run starts or ends.
+    Run now window open during a run (activity, the run and its events; portfolio and trades
+    wait for the run to end), plus a few one-off refreshes when a run starts or ends.
     The same number is the default in the code, config/settings.json, .env.example and
     infra/backend.yaml."""
     import dataclasses
@@ -465,11 +465,11 @@ def test_per_minute_request_limit_clears_what_one_tab_sends_and_matches_every_de
     polled = (
         60_000 // ms("ACTIVITY_POLL_MS")  # activity
         + 2 * (60_000 // ms("RUN_POLL_MS"))  # the run and its agent events
-        + 2 * (60_000 // ms("PORTFOLIO_REFRESH_MS"))  # portfolio and trades
     )
-    one_offs = 8  # Run now itself, refreshes when it starts and ends, a settings read, a tab refocus
+    assert "refetchInterval: refreshUnlessRunning(qc)," in hooks  # portfolio and trades pause during a run
+    one_offs = 8  # Run now itself, refreshes when a run starts or ends, a settings read, a tab refocus
     default = next(f.default for f in dataclasses.fields(Settings) if f.name == "api_requests_per_minute")
-    assert polled + one_offs <= default <= polled + one_offs + 10
+    assert polled + one_offs <= default <= polled + one_offs + 10  # 11 + 8 = 19, limit 25
 
     assert json.loads((root / "config/settings.json").read_text())["API_REQUESTS_PER_MINUTE"] == default
     assert f"API_REQUESTS_PER_MINUTE={default}\n" in (root / ".env.example").read_text()
