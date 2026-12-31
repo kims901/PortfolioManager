@@ -9,7 +9,7 @@ import { RunNowButton } from "./Home";
 const MIN_MINUTES = 15;
 const CUSTOM = "custom";
 const ADVANCED = "advanced";
-export const PREMIUM_NOTE = "Scheduled runs are for Premium clients. Run now works for everyone.";
+export const PREMIUM_NOTE = "Scheduled runs are for Premium clients only.";
 export const SCHEDULE_NEEDS_PREMIUM = "Only Premium clients can set the schedule.";
 // New schedules start at once a day: every run pays for Bedrock model and Tavily calls.
 const DEFAULT_PRESET = "daily_open";
