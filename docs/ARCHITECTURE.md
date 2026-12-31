@@ -57,11 +57,11 @@ flowchart LR
    It takes the mode Run now sent, or otherwise (always for scheduled runs) reads the next mode
    (`trade` or `rebalance`) from DynamoDB, asks Clerk once whether the
    user is premium, and picks the Planner, Researcher and Trader models: the schedule's own
-   models for a scheduled run, the Settings models for Run now, each falling back to GPT-6 Luna
+   models for a scheduled run, the Settings models for Run now, each falling back to gpt-oss-120b
    if the user may not use it.
 3. Code calculates the performance facts: realized and unrealized profit per position, win rate,
    total return, return since the last strategy change, and recent trade rationales.
-4. One small LLM call with the user's Planner model (OpenAI GPT-6 Luna on Bedrock unless they
+4. One small LLM call with the user's Planner model (OpenAI gpt-oss-120b on Bedrock unless they
    picked another) picks the research focus (`ResearchFocus`).
 5. The Planner invokes the **Researcher** Lambda, which locks the user's memory, downloads it to a
    fresh `/tmp` folder, runs Fetch, Tavily and Memory MCP servers, returns a `ResearchBrief`
@@ -83,7 +83,7 @@ keeps a safety margin so it can always save a final status.
 
 | Agent | Model | Sees | Tools |
 |---|---|---|---|
-| Planner (focus only) | the user's planner model (GPT-6 Luna by default) | strategy, performance facts, mode | none |
+| Planner (focus only) | the user's planner model (gpt-oss-120b by default) | strategy, performance facts, mode | none |
 | Researcher | the user's researcher model | the research request | Fetch (safe), Tavily `tavily_search`, Memory (libSQL knowledge graph) |
 | Trader | the user's trader model | strategy, performance facts, brief | Accounts, Push, Market Data (Massive's server or the simulator), Researcher (max 1) |
 

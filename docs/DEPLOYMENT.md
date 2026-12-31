@@ -67,7 +67,7 @@ minimum permissions (`contents: read`, plus `id-token: write` only for the deplo
 |---|---|---|
 | `RUN_EVERY_N_MINUTES` | 60 | Starting value for a custom interval (minimum 15). New schedules default to the "once a day at 9:45 on weekdays" preset |
 | `RUN_EVEN_WHEN_MARKET_IS_CLOSED` | false | When false, the Planner stops before any LLM call if NYSE is closed (simulator mode is always open) |
-| `USE_MANY_MODELS` | true | When true, each user picks a planner, a trader and a researcher model in Settings (Amazon, OpenAI or DeepSeek models on Bedrock). When false, everyone uses OpenAI GPT-6 Luna for all three. Premium rules are under "Amazon Bedrock" |
+| `USE_MANY_MODELS` | true | When true, each user picks a planner, a trader and a researcher model in Settings (Amazon, OpenAI or DeepSeek models on Bedrock). When false, everyone uses OpenAI gpt-oss-120b for all three. Premium rules are under "Amazon Bedrock" |
 | `DAILY_RUN_CAP` | 24 | Agent runs per user per UTC day |
 | `API_REQUESTS_PER_MINUTE` | 25 | Signed-in API requests per user per minute (429 after that); 0 turns it off |
 | `ENABLE_WAF`, `WAF_RATE_LIMIT` | true, 1000 | Per-IP rate rule on CloudFront (requests per 5 minutes) |
@@ -96,10 +96,10 @@ Lambda's role has `bedrock:InvokeModel` on the models in `MODEL_OPTIONS`
 |---|---|---|
 | Amazon Nova 2 Lite | `us.amazon.nova-2-lite-v1:0` | |
 | Amazon Nova Pro | `us.amazon.nova-pro-v1:0` | |
-| OpenAI GPT-6 Luna | `us.openai.gpt-6-luna` | Default model, for the Planner too unless the user picks another. Needs the one-time subscription below; the cheapest GPT model on Bedrock |
+| OpenAI GPT-6 Luna | `us.openai.gpt-6-luna` | Needs the one-time subscription below; the cheapest GPT model on Bedrock |
 | OpenAI GPT-5.6 Luna | `us.openai.gpt-5.6-luna` | Needs the one-time subscription below |
 | OpenAI GPT-5.5 | `us.openai.gpt-5.5` | Needs the one-time subscription below; much the most expensive |
-| OpenAI gpt-oss-120b | `openai.gpt-oss-120b-1:0` | Open-weight; us-east-1 only; no subscription needed |
+| OpenAI gpt-oss-120b | `openai.gpt-oss-120b-1:0` | Default model, for the Planner too unless the user picks another. Open-weight; us-east-1 only; no subscription needed, so it works on AWS plans that block Marketplace models |
 | OpenAI gpt-oss-20b | `openai.gpt-oss-20b-1:0` | Open-weight; us-east-1 only; no subscription needed |
 | DeepSeek V3.2 | `deepseek.v3.2` | Runs in us-east-1 only (no cross-Region profile) |
 | DeepSeek V3.1 | `deepseek.v3-v1:0` | Legacy on Bedrock; AWS retires it on March 30, 2027 |
@@ -110,7 +110,7 @@ the OpenAI models aren't offered in-Region in us-east-1, which is why profiles a
 
 **Models and premium users**
 
-The default model, for new users and the Planner, is OpenAI GPT-6 Luna. Users may pick another model for each of the three agents. Who may pick what:
+The default model, for new users and the Planner, is OpenAI gpt-oss-120b (`DEFAULT_MODEL` and `PLANNER_MODEL` in `backend/shared/config.py`). If it isn't available on an account, gpt-oss-20b is the closest fallback. Users may pick another model for each of the three agents. Who may pick what:
 
 | | Run now | Scheduled runs |
 |---|---|---|

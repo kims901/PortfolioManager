@@ -294,7 +294,7 @@ def test_the_planner_uses_the_users_planner_model(repo, prices, onboarded, plann
         assert repo.get_run(onboarded, out["run_id"])["planner_model"] == "deepseek.v3.2"
         out = run_planner(PlannerEvent(user_id=onboarded, trigger="schedule"), _deps(repo, FakeLambdas()))
         assert out["status"] == "succeeded"
-        assert asked[-1] == ("planner", "openai.gpt-6-luna")
+        assert asked[-1] == ("planner", "openai.gpt-oss-120b")
     finally:
         monkeypatch.delenv("USE_MANY_MODELS")
         get_settings.cache_clear()

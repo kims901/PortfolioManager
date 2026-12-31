@@ -24,7 +24,7 @@ how its trades actually performed.
 |---|---|---|
 | AWS account | Hosting (us-east-1) | aws.amazon.com. An IAM user with admin rights for the first deploy |
 | Clerk | Sign-up, sign-in, password reset | clerk.com: create an application; copy the publishable and secret keys |
-| Amazon Bedrock (in the same AWS account) | The Planner, Researcher and Trader models: OpenAI GPT-6 Luna by default, with Amazon Nova, other OpenAI models and DeepSeek to choose from | No key to create. OpenAI GPT models need a one-time step in the Bedrock console (step 6 under **First deployment**) |
+| Amazon Bedrock (in the same AWS account) | The Planner, Researcher and Trader models: OpenAI gpt-oss-120b by default, with Amazon Nova, other OpenAI models and DeepSeek to choose from | No key to create. The default needs no setup; OpenAI GPT models need a one-time step in the Bedrock console (step 6 under **First deployment**) |
 | Tavily | Web search for the Researcher | tavily.com (free tier works for light use) |
 | Massive (optional) | Live prices and Massive's market data MCP server | massive.com. Without it, prices are simulated |
 | Pushover (optional) | Push summaries after each run | pushover.net: create an application for the token; each user adds their own user key in Settings |
@@ -136,8 +136,9 @@ Changing a secret and re-running the deploy updates it in AWS Systems Manager Pa
 5. In the Clerk dashboard, add the site URL to your production instance's allowed origins if
    Clerk asks for it (Clerk production instances also need your own domain; see
    docs/DEPLOYMENT.md).
-6. **Turn on the OpenAI models in Bedrock, once.** The default model, GPT-6 Luna, and the other
-   OpenAI GPT models are sold through AWS Marketplace. As an AWS admin, open Amazon Bedrock in
+6. **Turn on the OpenAI models in Bedrock, once (optional).** The default model, gpt-oss-120b,
+   needs nothing. The OpenAI GPT models (GPT-6 Luna, GPT-5.6 Luna, GPT-5.5) are sold through AWS
+   Marketplace. As an AWS admin, open Amazon Bedrock in
    us-east-1, open each OpenAI GPT model in the Model catalog, read its license, and send one
    message in the playground. Until then, runs with those models fail with `model_auth`.
 7. **Mark premium users in Clerk.** In the Clerk dashboard: **Users**, pick the user,
@@ -157,7 +158,7 @@ an earlier commit.
 
 ## Estimated monthly cost
 
-For one or a few users on the default model, OpenAI GPT-6 Luna on Bedrock. New schedules default to once a day at 9:45 on
+For one or a few users on the default model, OpenAI gpt-oss-120b on Bedrock. New schedules default to once a day at 9:45 on
 weekdays (about 21 runs a month); hourly runs during market hours are about 150.
 
 | Item | Estimate |
@@ -167,7 +168,7 @@ weekdays (about 21 runs a month); hourly runs during market hours are about 150.
 | Lambda, API Gateway, DynamoDB, S3, Scheduler, SQS | $0 to $5 (mostly within free tiers) |
 | ECR image storage (last 5 images), CloudWatch logs and alarms | $1 to $3 |
 | **AWS total** | **about $1 to $8** |
-| Bedrock, OpenAI GPT-6 Luna (at most 20 agent turns and 1 follow-up research per run) | roughly $0.015 to $0.03 per run: under $1 a month once a day, about $3 hourly in market hours |
+| Bedrock, OpenAI gpt-oss-120b (at most 20 agent turns and 1 follow-up research per run) | roughly $0.02 to $0.04 per run: under $1 a month once a day, about $3 to $6 hourly in market hours |
 | Tavily | free tier (1,000 credits a month) covers daily runs; paid plans otherwise |
 
 Per-run cost by model, for a typical run of about 100,000 input and 8,000 output tokens (Bedrock
@@ -176,8 +177,8 @@ prices for US inference profiles, December 2026; check current pricing):
 | Model, cheapest first | Per run | Who can pick it |
 |---|---|---|
 | OpenAI gpt-oss-20b | about $0.01 | everyone, also on a schedule |
-| OpenAI GPT-6 Luna (default) | about $0.015 | everyone, also on a schedule |
-| OpenAI gpt-oss-120b | about $0.02 | everyone, also on a schedule |
+| OpenAI GPT-6 Luna | about $0.015 | everyone, also on a schedule |
+| OpenAI gpt-oss-120b (default) | about $0.02 | everyone, also on a schedule |
 | OpenAI GPT-5.6 Luna | about $0.03 | everyone, also on a schedule |
 | Amazon Nova 2 Lite | about $0.055 | everyone, Run now only unless premium |
 | DeepSeek V3.1 | about $0.07 | everyone, Run now only unless premium |
@@ -186,7 +187,7 @@ prices for US inference profiles, December 2026; check current pricing):
 | OpenAI GPT-5.5 | about $0.80 | premium only |
 
 For example, 10 users on a schedule 5 times a day plus 15 Run now runs a day is about 1,365
-runs a month, so about $21 on GPT-6 Luna or about $1,100 if everyone used GPT-5.5, plus a paid
+runs a month, so about $27 on gpt-oss-120b or about $1,100 if everyone used GPT-5.5, plus a paid
 Tavily plan at that volume.
 
 Each run in the app shows its real token count. Set `MONTHLY_BUDGET_USD` and `ALARM_EMAIL` for a

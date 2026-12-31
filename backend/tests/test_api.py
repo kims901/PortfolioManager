@@ -390,16 +390,16 @@ def test_bad_schedules_are_rejected(client, body):
 def test_model_choice_only_when_many_models_enabled(client):
     onboard(client)
     s = client.get("/api/settings", headers=auth()).json()
-    assert s["use_many_models"] is False and [m["id"] for m in s["models"]] == ["openai.gpt-6-luna"]
+    assert s["use_many_models"] is False and [m["id"] for m in s["models"]] == ["openai.gpt-oss-120b"]
     assert s["models"][0] == {
-        "id": "openai.gpt-6-luna",
-        "label": "OpenAI GPT-6 Luna",
+        "id": "openai.gpt-oss-120b",
+        "label": "OpenAI gpt-oss-120b",
         "provider": "OpenAI",
         "premium_only": False,
         "allowed": True,
     }
-    assert s["trader_model"] == "openai.gpt-6-luna" and s["researcher_model"] == "openai.gpt-6-luna"
-    assert s["planner_model"] == "openai.gpt-6-luna"
+    assert s["trader_model"] == "openai.gpt-oss-120b" and s["researcher_model"] == "openai.gpt-oss-120b"
+    assert s["planner_model"] == "openai.gpt-oss-120b"
     assert client.put("/api/settings", json={"trader_model": "openai.gpt-5.5"}, headers=auth()).status_code == 400
     assert client.put("/api/settings", json={"planner_model": "deepseek.v3.2"}, headers=auth()).status_code == 400
     assert client.put("/api/settings", json={"researcher_model": "deepseek.v3.2"}, headers=auth()).status_code == 400
@@ -436,7 +436,7 @@ def test_trader_and_researcher_models_are_set_separately(client, repo, many_mode
     # An older account with only the single "model" field uses it for both roles.
     assert user_models({"model": "deepseek.v3.1"}, get_settings()) == ("deepseek.v3.1", "deepseek.v3.1")
     # A model saved before the move to Bedrock is no longer offered and falls back to the default.
-    assert user_models({"trader_model": "gpt-5.4-mini"}, get_settings())[0] == "openai.gpt-6-luna"
+    assert user_models({"trader_model": "gpt-5.4-mini"}, get_settings())[0] == "openai.gpt-oss-120b"
 
 
 def test_the_planner_model_can_be_chosen(client, repo, many_models):
@@ -449,7 +449,7 @@ def test_the_planner_model_can_be_chosen(client, repo, many_models):
     assert client.put("/api/settings", json={"planner_model": "deepseek.v3.2"}, headers=auth()).status_code == 200
     assert repo.get_account("user_alice")["planner_model"] == "deepseek.v3.2"
     s = client.get("/api/settings", headers=auth()).json()
-    assert (s["planner_model"], s["trader_model"]) == ("deepseek.v3.2", "openai.gpt-6-luna")
+    assert (s["planner_model"], s["trader_model"]) == ("deepseek.v3.2", "openai.gpt-oss-120b")
     p = client.get("/api/portfolio", headers=auth()).json()
     assert (p["planner_model"], p["planner_model_label"]) == ("deepseek.v3.2", "DeepSeek V3.2")
     assert client.put("/api/settings", json={"planner_model": "not-a-model"}, headers=auth()).status_code == 400
@@ -495,7 +495,7 @@ def test_only_premium_users_can_set_a_schedule(client, repo, many_models):
     assert client.put("/api/schedule", json=premium, headers=auth(**PREMIUM)).status_code == 200
     g = client.get("/api/schedule", headers=auth(**PREMIUM)).json()
     assert (g["trader_model"], g["researcher_model"]) == ("openai.gpt-5.5", "amazon.nova-pro")
-    assert g["planner_model"] == "openai.gpt-6-luna"
+    assert g["planner_model"] == "openai.gpt-oss-120b"
     bad = {**premium, "planner_model": "not-a-model"}
     assert client.put("/api/schedule", json=bad, headers=auth(**PREMIUM)).status_code == 400
     with_planner = {**premium, "planner_model": "openai.gpt-5.5"}
@@ -510,14 +510,14 @@ def test_run_models_follow_premium_and_the_kind_of_run(many_models):
     account = {
         "trader_model": "openai.gpt-5.5",
         "researcher_model": "deepseek.v3.2",
-        "schedule": {"trader_model": "amazon.nova-pro", "researcher_model": "openai.gpt-oss-120b"},
+        "schedule": {"trader_model": "amazon.nova-pro", "researcher_model": "openai.gpt-oss-20b"},
     }
     settings = get_settings()
     assert user_models(account, settings, premium=True) == ("openai.gpt-5.5", "deepseek.v3.2")
-    assert user_models(account, settings, premium=True, scheduled=True) == ("amazon.nova-pro", "openai.gpt-oss-120b")
+    assert user_models(account, settings, premium=True, scheduled=True) == ("amazon.nova-pro", "openai.gpt-oss-20b")
     # No longer premium: premium-only models fall back to the default.
-    assert user_models(account, settings) == ("openai.gpt-6-luna", "deepseek.v3.2")
-    assert user_models(account, settings, scheduled=True) == ("openai.gpt-6-luna", "openai.gpt-oss-120b")
+    assert user_models(account, settings) == ("openai.gpt-oss-120b", "deepseek.v3.2")
+    assert user_models(account, settings, scheduled=True) == ("openai.gpt-oss-120b", "openai.gpt-oss-20b")
 
 
 def test_planner_model_follows_premium_and_the_kind_of_run(many_models):
@@ -527,8 +527,8 @@ def test_planner_model_follows_premium_and_the_kind_of_run(many_models):
     settings = get_settings()
     assert user_planner_model(account, settings, premium=True) == "openai.gpt-5.5"
     assert user_planner_model(account, settings, premium=True, scheduled=True) == "deepseek.v3.2"
-    assert user_planner_model(account, settings) == "openai.gpt-6-luna"  # no longer premium
-    assert user_planner_model({"schedule": {}}, settings, scheduled=True) == "openai.gpt-6-luna"
+    assert user_planner_model(account, settings) == "openai.gpt-oss-120b"  # no longer premium
+    assert user_planner_model({"schedule": {}}, settings, scheduled=True) == "openai.gpt-oss-120b"
 
 
 def test_reset_needs_confirmation_and_clears_everything(client, repo, prices):
