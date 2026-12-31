@@ -44,8 +44,8 @@ MODEL_OPTIONS: tuple[ModelOption, ...] = (
     ModelOption("deepseek.v3.1", "DeepSeek V3.1", "DeepSeek", "deepseek.v3-v1:0"),
 )
 MODELS_BY_ID = {m.id: m for m in MODEL_OPTIONS}
-DEFAULT_MODEL = "openai.gpt-6-luna"
-PLANNER_MODEL = "openai.gpt-6-luna"  # the Planner's model when the user hasn't picked one
+DEFAULT_MODEL = "openai.gpt-oss-120b"
+PLANNER_MODEL = "openai.gpt-oss-120b"  # the Planner's model when the user hasn't picked one
 # The models a user may pick in /settings when USE_MANY_MODELS is true.
 SELECTABLE_MODELS = [m.id for m in MODEL_OPTIONS]
 MODEL_LABELS = {m.id: m.label for m in MODEL_OPTIONS}

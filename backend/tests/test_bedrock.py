@@ -59,8 +59,8 @@ def tool_reply(name: str, args: dict[str, Any], use_id: str = "tooluse_1") -> di
 FOCUS = {"focus": "Look at chip makers.", "symbols": ["NVDA"], "reason": "Fits the growth strategy."}
 
 
-def test_every_option_resolves_to_bedrock_and_the_default_is_gpt_6_luna():
-    assert DEFAULT_MODEL == PLANNER_MODEL == "openai.gpt-6-luna"
+def test_every_option_resolves_to_bedrock_and_the_default_is_gpt_oss_120b():
+    assert DEFAULT_MODEL == PLANNER_MODEL == "openai.gpt-oss-120b"
     assert {m.provider for m in MODEL_OPTIONS} == {"Amazon", "OpenAI", "DeepSeek"}
     for option in MODEL_OPTIONS:
         model = get_model(option.id)

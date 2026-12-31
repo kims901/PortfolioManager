@@ -310,7 +310,7 @@ Solid arrows are calls and dashed arrows are answers; every call here waits for 
 | Researcher agent | `backend/agents/researcher.py:82` and `91` | The request text; the parsed brief |
 | Trader agent | `backend/agents/trader.py:156` and `165` | The prompt message; the appraisal |
 | Follow-up research | `trader.py:66` | What the Trader asked and why it was refused |
-| Every model call | `backend/shared/bedrock.py:136` | The Converse request (condition: `self.option.id == "openai.gpt-6-luna"`) |
+| Every model call | `backend/shared/bedrock.py:136` | The Converse request (condition: `self.option.id == "openai.gpt-oss-120b"`) |
 | Every agent error | `backend/agents/common.py:125` | The raw exception before it becomes an `error_type` |
 
 Four things to know while debugging:
@@ -346,7 +346,7 @@ repo = Repository()
 setup_tracing(repo)
 req = ResearchRequest(user_id=sys.argv[1], run_id="r-debug-research",
                       request=sys.argv[2] if len(sys.argv) > 2 else "Latest news on NVDA and AMD.",
-                      model="openai.gpt-6-luna")
+                      model="openai.gpt-oss-120b")
 print(asyncio.run(research(req, repo, MemoryStore(repo))).model_dump_json(indent=2))
 ```
 
@@ -374,7 +374,7 @@ invoke.register_local(get_settings().researcher_function, lambda e: asyncio.run(
     research(ResearchRequest.model_validate(e), repo, MemoryStore(repo))).model_dump(mode="json"))
 brief = ResearchBrief.model_validate(repo.get_run(user_id, run_id)["brief"])
 req = TraderRequest(user_id=user_id, run_id=f"{run_id}-retrade", mode="trade",
-                    model="openai.gpt-6-luna", researcher_model="openai.gpt-6-luna",
+                    model="openai.gpt-oss-120b", researcher_model="openai.gpt-oss-120b",
                     brief=brief, deadline_epoch=time.time() + 480)
 print(asyncio.run(run_trader(req, repo)).model_dump_json(indent=2))
 ```
