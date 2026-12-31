@@ -272,7 +272,7 @@ Solid arrows are calls and dashed arrows are answers; every call here waits for 
 
 ## Debugging on your Mac
 
-`backend/local_server.py` runs the API and all three agents in one Python process. DynamoDB, S3 and the scheduler are an in-memory moto server on port 5005 (data is lost when you stop it); Bedrock is the only real AWS service. The Planner runs in a background thread (`invoke.py:170-172`), and the Researcher and Trader are plain function calls registered at `local_server.py:78-93`. The MCP servers are real subprocesses, exactly as in Lambda.
+`backend/local_server.py` runs the API and all three agents in one Python process. DynamoDB, S3 and the scheduler are an in-memory moto server on port 5005 (data is lost when you stop it); Bedrock is the only real AWS service. The Planner runs in a background thread (`invoke.py:170-172`), and the Researcher and Trader are plain function calls registered at `local_server.py:78-93` (the Trader's follow-up research goes through the same registration). The MCP servers are real subprocesses, exactly as in Lambda.
 
 **Settings**
 
@@ -282,7 +282,7 @@ Solid arrows are calls and dashed arrows are answers; every call here waits for 
 | `.env` | `CLERK_SECRET_KEY` | The Planner’s premium lookup; without it every run is standard (log: `premium status unavailable`) |
 | `.env` | `BEDROCK_AWS_PROFILE`, `BEDROCK_REGION` | The AWS profile that signs model calls; it needs `bedrock:InvokeModel` (run `aws sso login` first if it is an SSO profile) |
 | `.env` | `TAVILY_API_KEY` | Required: without it the Researcher’s search fails |
-| `.env` | `MASSIVE_API_KEY` | Optional. With it, real exchange hours apply: on weekends, holidays such as Dec 25, and outside 9:30 AM to 4 PM New York time, Start run answers 409 “The market is closed…” unless you set `RUN_EVEN_WHEN_MARKET_IS_CLOSED=True` or leave the key empty |
+| `.env` | `MASSIVE_API_KEY` | Optional. With it, the Trader also starts Massive's MCP server from `.mcp-massive/bin/mcp_massive` (`MCP_MASSIVE_BIN`), and real exchange hours apply: on weekends, holidays such as Dec 25, and outside 9:30 AM to 4 PM New York time, Start run answers 409 “The market is closed…” unless you set `RUN_EVEN_WHEN_MARKET_IS_CLOSED=True` or leave the key empty |
 | `.env` | `USE_MANY_MODELS`, `DAILY_RUN_CAP`, `API_REQUESTS_PER_MINUTE` | Model choice and limits, as in AWS |
 | `.env` | `SUPPORT_PHONE` | Optional: the number in the message a failed run shows (`xxx-xxx-xxxx` if empty) |
 | `frontend/.env.local` | `VITE_CLERK_PUBLISHABLE_KEY`, `VITE_CLERK_JWT_TEMPLATE` | Sign-in on `localhost:5173` |
@@ -290,32 +290,32 @@ Solid arrows are calls and dashed arrows are answers; every call here waits for 
 **Three ways to run it**
 
 1. **No keys at all:** `uv run python -m backend.agents.local_cycle` (VS Code: “Backend: mocked Planner cycle”). Real Planner, Researcher, Trader, MCP servers and DynamoDB transactions; scripted model answers and mocked search. It should end with `Local cycle: PASSED`.
-2. **The whole app:** start “Backend: local server” in VS Code’s Run and Debug (or `uv run python -m backend.local_server`), then `cd frontend && npm run dev`, open `http://localhost:5173`, sign in, click **Run now**, then **Start run** in the window.
-3. **One agent alone:** the scripts below.
+2. **The whole app:** start “Backend: local server” in VS Code’s Run and Debug (or `uv run python -m backend.local_server`), then `cd frontend && npm run dev`, open `http://localhost:5173`, sign in, pick a starting style the first time, click **Run now**, then **Start run** in the window (you can pick trade or rebalance for that one run). The window polls the run every 15 s.
+3. **A whole run without the browser, or one agent alone:** the scripts below. They use the local server's in-memory AWS, so keep it running and sign in once in the browser so your account exists.
 
 **Where to put breakpoints**
 
 | Stop at | File and line | What you see there |
 | --- | --- | --- |
-| Start run arrives | `backend/api/app.py:407` | The verified user and their account |
-| Stale runs closed | `app.py:164` | A run the API is about to mark `stale` |
+| Start run arrives | `backend/api/app.py:420` | The verified user and their account |
+| Stale runs closed | `app.py:165` | A run the API is about to mark `stale` |
 | The Planner is started | `backend/shared/invoke.py:171` | The payload handed to the Planner thread |
-| Planner begins | `backend/agents/planner.py:176` | The event, before the first cancel check |
-| Models picked | `planner.py:210-211` | `premium`, `model`, `researcher_model`, `planner_model`, `mode` |
-| Focus chosen | `planner.py:251` | `focus` (and whether it was the fallback) |
-| Research back | `planner.py:274` | `research.ok`, `research.error`, `research.brief` |
-| Trader back | `planner.py:313` | `trader.ok`, `trader.error_type`, `trader.trades` |
-| Any run failure | `planner.py:352` | The exception and `stage` |
-| A cancel is noticed | `backend/agents/cancel.py:41` and `planner.py:172` | Which call the agent was about to make |
-| Researcher agent | `backend/agents/researcher.py:82` and `91` | The request text; the parsed brief |
-| Trader agent | `backend/agents/trader.py:156` and `165` | The prompt message; the appraisal |
-| Follow-up research | `trader.py:66` | What the Trader asked and why it was refused |
+| Planner begins | `backend/agents/planner.py:177` | The event, before the first cancel check |
+| Models picked | `planner.py:215-216` | `premium`, `model`, `researcher_model`, `planner_model`, `mode` |
+| Focus chosen | `planner.py:260` (fallback `264`) | `focus`, the Planner's `ResearchFocus` |
+| Research back | `planner.py:288` | `research.ok`, `research.error`, `research.brief` |
+| Trader back | `planner.py:327` | `trader.ok`, `trader.error_type`, `trader.trades` |
+| Any run failure | `planner.py:373` | The exception and `stage` |
+| A cancel is noticed | `backend/agents/cancel.py:41` and `planner.py:173` | Which call the agent was about to make |
+| Researcher agent | `backend/agents/researcher.py:73` and `127` | `req.request`; the parsed brief |
+| Trader agent | `backend/agents/trader.py:143` and `167` | The prompt message; the `TraderResponse` |
+| Follow-up research | `trader.py:64` | What the Trader asked and why it was refused |
 | Every model call | `backend/shared/bedrock.py:136` | The Converse request (condition: `self.option.id == "openai.gpt-6-luna"`) |
-| Every agent error | `backend/agents/common.py:125` | The raw exception before it becomes an `error_type` |
+| Every agent error | `backend/agents/common.py:121` | The raw exception before it becomes an `error_type` |
 
 Four things to know while debugging:
 
-- **Timers keep running.** The Researcher gives up after 170 s and the Planner after 855 s from its start, whether or not you are paused, and a run with no progress for 20 minutes is closed as `stale` at the next Start run. For long sessions raise `RESEARCHER_AGENT_TIMEOUT_S` and `TRADER_LAMBDA_TIMEOUT_S` in `backend/shared/config.py` on your machine, and don’t commit it.
+- **Timers keep running.** The focus call gives up after 45 s, each model call after 90 s, the Researcher after 170 s and the Planner after 855 s from its start, whether or not you are paused, and a run with no progress for 20 minutes is closed as `stale` at the next Start run. For long sessions raise `PLANNER_FOCUS_TIMEOUT_S`, `MODEL_CALL_TIMEOUT_S`, `RESEARCHER_AGENT_TIMEOUT_S` and `TRADER_LAMBDA_TIMEOUT_S` in `backend/shared/config.py` on your machine, and don’t commit it.
 - **The window hides the real error.** A failed run shows “Something went wrong with this run. Please call support at …”; the actual error is in the terminal (`run failed`, `research failed` or `trader failed` lines) and in the run record’s `error` field.
 - **MCP servers are separate processes.** Breakpoints in `backend/mcp_servers/` won’t stop in this debugger. Step through `AccountsService` from the tests instead, for example `uv run pytest backend/tests -k trade -q`.
 - **SDK code is skipped.** The launch config has `"justMyCode": true`; set it to `false` to step into the Agents SDK’s loop.
@@ -328,6 +328,53 @@ grep '"run_id": "r-PASTE"' /tmp/pm.log | jq -c '{time, component, span, message,
 ```
 
 The run ID is in the `POST /api/runs` response in the browser’s Network tab, and on every line of `GET /api/runs`.
+
+**Run a whole run without the browser.** This calls the same `run_planner` the Lambda calls, with the Researcher and Trader in the same process, so every breakpoint above works in one debugger. Start it from VS Code with a launch entry like the one below, or run `PYTHONPATH=. uv run python ~/pm-debug/planner_once.py user_YOURID trade` from the repo root. The mode argument is optional.
+
+```python
+import asyncio, sys
+from backend.local_server import _prepare
+_prepare()  # the local server's settings: LOCAL_MODE, moto on :5005, your Bedrock profile
+
+from backend.agents import planner
+from backend.agents.common import setup_tracing
+from backend.agents.researcher import research
+from backend.agents.trader import run_trader
+from backend.shared import invoke
+from backend.shared.config import get_settings
+from backend.shared.db import Repository, new_id
+from backend.shared.memory_store import MemoryStore
+from backend.shared.models import PlannerEvent, ResearchRequest, TraderRequest
+
+settings = get_settings()
+repo = Repository(settings)
+setup_tracing(repo)
+# the Researcher and Trader run in this process, as plain function calls
+invoke.register_local(settings.researcher_function, lambda e: asyncio.run(
+    research(ResearchRequest.model_validate(e), repo, MemoryStore(repo))).model_dump(mode="json"))
+invoke.register_local(settings.trader_function, lambda e: asyncio.run(
+    run_trader(TraderRequest.model_validate(e), repo)).model_dump(mode="json"))
+
+user_id = sys.argv[1]
+mode = sys.argv[2] if len(sys.argv) > 2 else None  # trade or rebalance; left out = the account's next_mode
+event = PlannerEvent(user_id=user_id, trigger="run_now", run_id=new_id("r-"), mode=mode)
+print(planner.run_planner(event, planner.PlannerDeps(repo=repo, settings=settings)))
+```
+
+```json
+{
+  "name": "Debug: one Run now (planner_once)",
+  "type": "debugpy",
+  "request": "launch",
+  "program": "${env:HOME}/pm-debug/planner_once.py",
+  "args": ["user_YOURID", "trade"],
+  "cwd": "${workspaceFolder}",
+  "env": {"PYTHONPATH": "${workspaceFolder}"},
+  "justMyCode": false
+}
+```
+
+The run shows up in the browser's activity list like any other, because it writes to the same in-memory tables.
 
 **Run the Researcher alone.** With the local server running (it owns the in-memory AWS), save this outside the repo, for example `~/pm-debug/research_once.py`, and run `PYTHONPATH=. uv run python ~/pm-debug/research_once.py user_YOURID "Latest news on NVDA"` from the repo root. Your Clerk user ID (`user_…`) is in the Clerk dashboard under Users.
 
@@ -379,7 +426,7 @@ req = TraderRequest(user_id=user_id, run_id=f"{run_id}-retrade", mode="trade",
 print(asyncio.run(run_trader(req, repo)).model_dump_json(indent=2))
 ```
 
-Both scripts were checked against `main` after PR #24 with mocked models. **The Planner alone**, with the Researcher and Trader stubbed, is what `backend/tests/test_planner.py` does: `uv run pytest backend/tests/test_planner.py -q`, or run one test under the “Backend: tests” launch config.
+The scripts were checked against `main` at fdd2bde (Dec 31, 2026). **The Planner alone**, with the Researcher and Trader stubbed, is what `backend/tests/test_planner.py` does: `uv run pytest backend/tests/test_planner.py -q`, or run one test under the “Backend: tests” launch config.
 
 ## Debugging on AWS
 
