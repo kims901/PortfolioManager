@@ -6,6 +6,7 @@ import heroPattern from "../assets/hero-pattern.svg";
 import { SiteFooter } from "../components/Footer";
 import { Brand, Icon } from "../components/Icons";
 import { SimulatedBanner } from "../components/Layout";
+import { ThemeToggle } from "../components/ThemeToggle";
 
 const FEATURES = [
   {
@@ -47,6 +48,7 @@ function PublicTop() {
         <Brand />
       </Link>
       <div className="row">
+        <ThemeToggle />
         <Link className="btn btn-ghost" to="/login">
           Sign in
         </Link>
@@ -193,6 +195,9 @@ export function Login() {
     <div className="auth-split">
       <AuthAside />
       <main className="auth-main" id="main">
+        <div className="auth-main-top">
+          <ThemeToggle />
+        </div>
         <h1>Welcome back</h1>
         <SignIn routing="path" path="/login" signUpUrl="/signup" fallbackRedirectUrl="/home" />
         <SiteFooter compact />
@@ -206,6 +211,9 @@ export function Signup() {
     <div className="auth-split">
       <AuthAside />
       <main className="auth-main" id="main">
+        <div className="auth-main-top">
+          <ThemeToggle />
+        </div>
         <h1>Create your account</h1>
         <SignUp routing="path" path="/signup" signInUrl="/login" fallbackRedirectUrl="/home" />
         <SiteFooter compact />
