@@ -4,6 +4,7 @@ import { useApi, type StyleOption } from "../api";
 import { SiteFooter } from "../components/Footer";
 import { Brand, Icon } from "../components/Icons";
 import { SimulatedBanner } from "../components/Layout";
+import { ThemeToggle } from "../components/ThemeToggle";
 
 const STYLE_ICONS: Record<string, (s?: number) => ReactNode> = {
   patience: Icon.layers,
@@ -46,6 +47,7 @@ export function StylePicker() {
         <span className="brand-block">
           <Brand />
         </span>
+        <ThemeToggle />
       </header>
       <div className="landing landing-narrow">
         <h1>Pick a starting style</h1>

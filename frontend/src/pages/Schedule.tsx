@@ -9,6 +9,7 @@ import { RunNowButton } from "./Home";
 const MIN_MINUTES = 15;
 const CUSTOM = "custom";
 const ADVANCED = "advanced";
+export const PREMIUM_NOTE = "Scheduled runs are for Premium clients. Run now works for everyone.";
 export const SCHEDULE_NEEDS_PREMIUM = "Only Premium clients can set the schedule.";
 // New schedules start at once a day: every run pays for Bedrock model and Tavily calls.
 const DEFAULT_PRESET = "daily_open";
@@ -176,7 +177,6 @@ export function ScheduleForm({
           </div>
         </>
       )}
-      {!isPremium && <p className="hint">Scheduled runs are for Premium clients. Run now works for everyone.</p>}
       {(error || serverError) && (
         <p className="error" role="alert">
           {error || serverError}
@@ -281,6 +281,7 @@ export function Schedule() {
       <div className="page-head">
         <div>
           <h1 className="page-title">Schedule</h1>
+          {!s.is_premium && <p className="premium-note">{PREMIUM_NOTE}</p>}
           <p className="page-sub">Choose when your trader runs, and review every past run.</p>
         </div>
         <RunNowButton />
