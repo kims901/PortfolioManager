@@ -75,6 +75,12 @@ MAX_STRATEGY_CHARS = 4000
 MAX_RATIONALE_CHARS = 1000
 MAX_QUANTITY = 1_000_000
 MIN_SCHEDULE_MINUTES = 15
+# How often the dashboard re-prices holdings while the market is open (DASHBOARD_REFRESH_SECONDS).
+# The API's price cache uses the same number. Clamped so polling stays far under API_REQUESTS_PER_MINUTE:
+# at the 10-second minimum one tab sends 6 portfolio calls a minute plus 2 for trades.
+DEFAULT_DASHBOARD_REFRESH_SECONDS = 30
+MIN_DASHBOARD_REFRESH_SECONDS = 10
+MAX_DASHBOARD_REFRESH_SECONDS = 300
 DEFAULT_TIMEZONE = "America/New_York"
 LOG_TTL_DAYS = 14
 
@@ -134,6 +140,7 @@ class Settings:
     use_many_models: bool = False
     daily_run_cap: int = 24
     api_requests_per_minute: int = 25  # per signed-in user; 0 turns the limit off
+    dashboard_refresh_seconds: int = DEFAULT_DASHBOARD_REFRESH_SECONDS  # live re-pricing and the API price cache
     accounts_table: str = "pm-accounts"
     trades_table: str = "pm-trades"
     history_table: str = "pm-history"
@@ -201,6 +208,11 @@ def user_planner_model(
     return chosen if chosen in allowed else PLANNER_MODEL
 
 
+def dashboard_refresh_seconds(value: int) -> int:
+    """The dashboard's refresh interval, kept between the minimum and maximum."""
+    return min(MAX_DASHBOARD_REFRESH_SECONDS, max(MIN_DASHBOARD_REFRESH_SECONDS, value))
+
+
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     load_dotenv_if_local()
@@ -215,6 +227,7 @@ def get_settings() -> Settings:
         use_many_models=_bool("USE_MANY_MODELS", False),
         daily_run_cap=_int("DAILY_RUN_CAP", 24),
         api_requests_per_minute=_int("API_REQUESTS_PER_MINUTE", 25),
+        dashboard_refresh_seconds=dashboard_refresh_seconds(_int("DASHBOARD_REFRESH_SECONDS", 30)),
         accounts_table=os.getenv("ACCOUNTS_TABLE", "pm-accounts"),
         trades_table=os.getenv("TRADES_TABLE", "pm-trades"),
         history_table=os.getenv("HISTORY_TABLE", "pm-history"),

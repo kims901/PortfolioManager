@@ -274,6 +274,9 @@ def portfolio(
         "next_mode": account.get("next_mode") or "trade",
         "market": {"source": prices.source, "is_market_open": is_market_open(simulator)},
         "active_run": _active_run(repo, user.user_id),
+        # How often the dashboard re-prices holdings while the market is open. Nothing is saved
+        # on these refreshes: time_series only gains points after trades and runs.
+        "refresh_seconds": settings.dashboard_refresh_seconds,
     }
 
 

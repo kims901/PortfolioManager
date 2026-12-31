@@ -1,5 +1,7 @@
 // Portfolio value line chart (uPlot), ported from the reference chart.ts. The line and
-// its soft fill are green or red by whether the portfolio is up overall.
+// its soft fill are green or red by whether the portfolio is up overall. Saved points (after
+// trades and runs) draw as a solid line; live points from the dashboard's refreshes, which are
+// never saved, continue it as a dashed line from the last saved point.
 
 import { useEffect, useRef } from "react";
 import uPlot, { type Options } from "uplot";
@@ -19,9 +21,38 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+function numbers(ys: unknown): number[] {
+  return Array.isArray(ys) ? ys.filter((v): v is number => typeof v === "number") : [];
+}
+
 function isUp(u: uPlot): boolean {
-  const ys = u.data[1] as number[];
-  return ys.length > 1 ? ys[ys.length - 1] >= ys[0] : true;
+  // The first saved value against the newest value, live if there is one.
+  const saved = numbers(u.data[1]);
+  const live = numbers(u.data[2]);
+  const first = saved[0] ?? live[0];
+  const last = live.length ? live[live.length - 1] : saved[saved.length - 1];
+  return first !== undefined && last !== undefined && (saved.length + live.length > 1) ? last >= first : true;
+}
+
+type Point = { t: string; value: number };
+
+// One shared x axis: saved values (null after the last saved point) and live values (null
+// before it, starting at the last saved point so the dashed line joins the solid one).
+export function chartData(points: Point[], live: Point[]): [number[], (number | null)[], (number | null)[]] {
+  const xs: number[] = [];
+  const saved: (number | null)[] = [];
+  const liveYs: (number | null)[] = [];
+  points.forEach((p, i) => {
+    xs.push(new Date(p.t).getTime() / 1000);
+    saved.push(p.value);
+    liveYs.push(live.length && i === points.length - 1 ? p.value : null);
+  });
+  for (const p of live) {
+    xs.push(new Date(p.t).getTime() / 1000);
+    saved.push(null);
+    liveYs.push(p.value);
+  }
+  return [xs, saved, liveYs];
 }
 
 function trendColor(u: uPlot): string {
@@ -43,7 +74,7 @@ function formatCompact(n: number): string {
   return `$${Math.round(n).toLocaleString("en-US")}`;
 }
 
-export function PortfolioChart({ points }: { points: { t: string; value: number }[] }) {
+export function PortfolioChart({ points, live = [] }: { points: Point[]; live?: Point[] }) {
   const host = useRef<HTMLDivElement>(null);
   const plot = useRef<uPlot | null>(null);
 
@@ -72,9 +103,13 @@ export function PortfolioChart({ points }: { points: { t: string; value: number 
           values: (_u, splits) => splits.map(formatCompact),
         },
       ],
-      series: [{}, { stroke: (u) => trendColor(u), fill: (u) => fillGradient(u), width: 2 }],
+      series: [
+        {},
+        { label: "Saved", stroke: (u) => trendColor(u), fill: (u) => fillGradient(u), width: 2 },
+        { label: "Live", stroke: (u) => trendColor(u), width: 2, dash: [6, 5], points: { show: false } },
+      ],
     };
-    const p = new uPlot(opts, [[], []], el);
+    const p = new uPlot(opts, [[], [], []], el);
     plot.current = p;
     const sync = () => {
       const rect = el.getBoundingClientRect();
@@ -94,10 +129,10 @@ export function PortfolioChart({ points }: { points: { t: string; value: number 
   }, []);
 
   useEffect(() => {
-    const xs = points.map((p) => new Date(p.t).getTime() / 1000);
-    const ys = points.map((p) => p.value);
-    plot.current?.setData([xs, ys]);
-  }, [points]);
+    plot.current?.setData(chartData(points, live));
+  }, [points, live]);
+
+  const all = [...points, ...live];
 
   return (
     <div
@@ -105,8 +140,8 @@ export function PortfolioChart({ points }: { points: { t: string; value: number 
       ref={host}
       role="img"
       aria-label={
-        points.length
-          ? `Portfolio value chart from ${formatCompact(points[0].value)} to ${formatCompact(points[points.length - 1].value)}`
+        all.length
+          ? `Portfolio value chart from ${formatCompact(all[0].value)} to ${formatCompact(all[all.length - 1].value)}${live.length ? ", latest value live and not saved" : ""}`
           : "Portfolio value chart, no data yet"
       }
     />

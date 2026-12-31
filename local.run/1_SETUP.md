@@ -21,6 +21,7 @@ cp frontend/.env.example frontend/.env.local
 | `BEDROCK_AWS_PROFILE`, `BEDROCK_REGION` | The AWS profile from [step 2](2_AWS_PROFILE_AND_BEDROCK.md), and `us-east-1` |
 | `RUN_EVEN_WHEN_MARKET_IS_CLOSED` | `True` to debug outside 9:30 AM to 4 PM New York time, on weekends and on holidays |
 | `MASSIVE_API_KEY` | Optional: live prices and Massive's MCP server, which then needs the install below. Leave it empty for simulated prices |
+| `DASHBOARD_REFRESH_SECONDS` | Optional: how often the open dashboard re-prices holdings while the market is open (30 by default, 10 to 300). Restart the local server after changing it; the site needs no restart |
 
 `USE_MANY_MODELS=True` (already in `.env.example`) lets you pick a model for each agent in the
 app's Settings page.

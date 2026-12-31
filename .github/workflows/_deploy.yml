@@ -225,6 +225,7 @@ jobs:
               --param "UseManyModels=${USE_MANY_MODELS}" \
               --param "DailyRunCap=${DAILY_RUN_CAP}" \
               --param "ApiRequestsPerMinute=${API_REQUESTS_PER_MINUTE}" \
+              --param "DashboardRefreshSeconds=${DASHBOARD_REFRESH_SECONDS}" \
               --param "AgentReservedConcurrency=${AGENT_RESERVED_CONCURRENCY}" \
               --param "LogRetentionDays=${LOG_RETENTION_DAYS}" \
               --param "AlarmEmail=${ALARM_EMAIL}" \
