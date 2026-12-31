@@ -48,6 +48,7 @@ export interface Portfolio {
   next_mode: RunMode;
   market: { source: "massive" | "simulator"; is_market_open: boolean };
   active_run: ActiveRun | null;
+  refresh_seconds?: number; // how often the dashboard re-prices while the market is open
 }
 
 export interface Trade {

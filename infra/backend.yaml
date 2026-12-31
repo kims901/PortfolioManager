@@ -58,6 +58,12 @@ Parameters:
     Default: 25
     MinValue: 0
     Description: Signed-in API requests each user may make per minute (checked in the API). 0 turns it off.
+  DashboardRefreshSeconds:
+    Type: Number
+    Default: 30
+    MinValue: 10
+    MaxValue: 300
+    Description: How often the dashboard re-prices holdings while the market is open; also the API's price cache time.
   AgentReservedConcurrency:
     Type: Number
     Default: 0
@@ -498,6 +504,7 @@ Resources:
           USE_MANY_MODELS: !Ref UseManyModels
           DAILY_RUN_CAP: !Ref DailyRunCap
           API_REQUESTS_PER_MINUTE: !Ref ApiRequestsPerMinute
+          DASHBOARD_REFRESH_SECONDS: !Ref DashboardRefreshSeconds
           SCHEDULE_GROUP: !Ref UserScheduleGroup
           SUPPORT_PHONE: !Ref SupportPhone
           RESEARCHER_FUNCTION: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-researcher"

@@ -11,7 +11,7 @@ import { PortfolioChart } from "../components/PortfolioChart";
 import { RunOverlay } from "../components/RunOverlay";
 import { TradesList } from "../components/TradesList";
 import { money, pct, signedMoney, trend } from "../format";
-import { useActivity, useClearActivity, usePortfolio, useRunNow, useTrades } from "../hooks";
+import { liveValues, useActivity, useClearActivity, usePortfolio, useRunNow, useTrades } from "../hooks";
 
 export function RunNowButton() {
   const run = useRunNow();
@@ -208,6 +208,7 @@ export function Home() {
   const p = portfolio.data;
   const t = trend(p.pnl);
   const invested = p.holdings.reduce((sum, h) => sum + (h.market_value ?? 0), 0);
+  const live = liveValues(p);
   const marketLabel = `${p.market.source === "massive" ? "Live prices" : "Simulated prices"} · ${p.market.is_market_open ? "open" : "closed"}`;
 
   return (
@@ -292,9 +293,11 @@ export function Home() {
         <section className="card" aria-label="Portfolio value over time">
           <div className="card-head">
             <h2>Value over time</h2>
-            <span className="card-meta">Saved after every trade and run</span>
+            <span className="card-meta">
+              {live.length ? "Solid: saved after every trade and run · dashed: live, not saved" : "Saved after every trade and run"}
+            </span>
           </div>
-          <PortfolioChart points={p.time_series} />
+          <PortfolioChart points={p.time_series} live={live} />
         </section>
         <section className="card" aria-label="Allocation">
           <div className="card-head">

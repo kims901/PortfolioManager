@@ -113,6 +113,24 @@ Trades update the account in a DynamoDB transaction that checks a version number
 idempotency key and counts against a per-run trade limit, so simultaneous or repeated trades are
 never lost or doubled.
 
+## Live dashboard refresh
+
+An open dashboard re-prices the holdings every `DASHBOARD_REFRESH_SECONDS` (30 by default, 10 to
+300) while the market is open, by calling `GET /api/portfolio` again. No agent and no model is
+involved: the API values the holdings with `PriceService` (Massive's REST API, or the simulator)
+and plain arithmetic. The browser reads the interval from the response (`refresh_seconds`).
+
+- It polls only while the tab is visible and no run is active; while the market is closed it
+  polls every 5 minutes, enough to notice the open and runs that start.
+- The API caches each symbol's price for the same number of seconds, per Lambda container, and
+  only one request at a time fetches a symbol, so open tabs and users holding the same stock share
+  a Massive call. Separate containers keep separate caches. Agents keep their 20-second cache.
+- Nothing is written on a refresh. The history table still gains a point only after a trade and
+  at the end of a run. The chart draws the refreshed values as a dashed line after the last saved
+  point; they live in the tab only and are gone after a reload.
+- At the 10-second minimum one tab sends 6 portfolio calls and 2 trades calls a minute, far under
+  `API_REQUESTS_PER_MINUTE` (25).
+
 ## Security
 
 - Clerk session tokens from a JWT template with `aud = portfolio-manager-api`. API Gateway checks
@@ -133,8 +151,8 @@ never lost or doubled.
      schedule changes, and 5 a second for the public health check.
   3. Per-user limits in the API, stored in the DynamoDB limits table: every signed-in request
      counts against `API_REQUESTS_PER_MINUTE` (25 by default; one tab watching a run with the Run
-     now window open sends about 11 polls a minute plus a few one-off refreshes, see
-     `src/hooks.ts`), plus Run now per hour, schedule and settings changes,
+     now window open sends about 11 polls a minute plus a few one-off refreshes, and an idle
+     dashboard 4 at the default 30-second refresh, see `src/hooks.ts`), plus Run now per hour, schedule and settings changes,
      resets and the daily cap on agent runs. A limit answers 429 with `Retry-After`.
   The first two protect the service as a whole; the third stops one user, or one leaked token,
   from using up the shared budget for everyone else.

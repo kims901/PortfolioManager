@@ -7,6 +7,7 @@
   "USE_MANY_MODELS": true,
   "DAILY_RUN_CAP": 24,
   "API_REQUESTS_PER_MINUTE": 25,
+  "DASHBOARD_REFRESH_SECONDS": 30,
   "CLERK_JWT_TEMPLATE": "portfolio-manager",
   "CLERK_AUDIENCE": "portfolio-manager-api",
   "ENABLE_WAF": true,

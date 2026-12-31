@@ -84,6 +84,12 @@ Amazon, OpenAI and DeepSeek models. Accounts that saved an old model ID fall bac
   deploy updates the backend once more after the frontend exists.
 - **The Planner's focus call falls back to a code-chosen focus** if it fails, because the focus is
   only a hint for research; a failed **research** step, by contrast, stops the run.
+- **The live dashboard refresh uses no agent** (Dec 31, 2026). Re-pricing holdings is fetching
+  prices and arithmetic, so the browser calls `/api/portfolio` again every
+  `DASHBOARD_REFRESH_SECONDS` instead of asking a model, which would add cost, delay and varying
+  answers. The interval is a deploy setting the API sends to the browser; the API's price cache
+  uses the same time; and refreshes write nothing: the chart's live points stay in the tab, so the
+  history table doesn't grow by about 780 rows a day per user.
 - **API JSON uses numbers for display**; all stored amounts and all calculations use `Decimal`.
 - **Cleanup** deletes a user's data only when Clerk answers 404 with `resource_not_found`. Any
   error, timeout or other answer leaves the data alone.

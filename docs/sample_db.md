@@ -8,7 +8,7 @@ Every table's partition key is the Clerk user ID (`user_id`, the `sub` of the ve
 |---|---|---|---|
 | Accounts | `user_id` | The user's one account: cash, holdings, settings, current strategy | No |
 | Trades | `user_id` + `sk` (`<time>#<trade_id>`) | One buy or sell | No |
-| History | `user_id` + `ts` | One portfolio value point for the chart | No |
+| History | `user_id` + `ts` | One portfolio value point for the chart (after a trade or a run; the dashboard's live refreshes write nothing) | No |
 | Strategies | `user_id` + `version` | One version of the strategy text | No |
 | Runs | `user_id` + `run_id` | One agent run and its status | No |
 | Logs | `user_id` + `sk` (`<time>#<random>`) | One activity line for the Run now window | After 14 days (`ttl`) |

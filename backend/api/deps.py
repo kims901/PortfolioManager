@@ -44,7 +44,9 @@ def get_verifier() -> TokenVerifier:
 
 
 def get_prices() -> PriceService:
-    return get_price_service()
+    # The cache follows the dashboard's refresh interval, so each poll gets prices at most that old
+    # and open tabs or users holding the same symbol share one Massive call per container.
+    return get_price_service(cache_seconds=get_settings().dashboard_refresh_seconds)
 
 
 def get_strategy_guard() -> Callable[[str], GuardVerdict]:

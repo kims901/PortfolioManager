@@ -1,9 +1,10 @@
-// Data hooks. Portfolio data refreshes every 30 s, only while the tab is visible
-// (TanStack Query pauses interval refetches in background tabs by default), and pauses
-// while a run works: the run's end refreshes it. Activity polls every 20 s, and only
-// while a run is active; the Run now window polls the run and its events every 15 s.
-// One tab watching a run stays near 20 requests a minute, under the API's per-user
-// limit of 25 (API_REQUESTS_PER_MINUTE).
+// Data hooks. The portfolio re-prices every DASHBOARD_REFRESH_SECONDS (30 s by default; the API
+// sends it as refresh_seconds, so changing it needs no rebuild) while the market is open, and every
+// 5 minutes while it's closed, when prices don't move. Trades refresh every 30 s. Both pause while
+// a run works (the run's end refreshes them) and in background tabs (TanStack Query pauses interval
+// refetches there by default). Activity polls every 20 s, and only while a run is active; the Run
+// now window polls the run and its events every 15 s. One tab watching a run stays near 20 requests
+// a minute, under the API's per-user limit of 25 (API_REQUESTS_PER_MINUTE).
 
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -21,12 +22,62 @@ import {
   type UserSettings,
 } from "./api";
 
-export const PORTFOLIO_REFRESH_MS = 30_000;
+export const PORTFOLIO_REFRESH_MS = 30_000; // until the API says otherwise (refresh_seconds)
+export const MARKET_CLOSED_REFRESH_MS = 300_000;
+export const TRADES_REFRESH_MS = 30_000;
 export const ACTIVITY_POLL_MS = 20_000;
 
-// Portfolio and trades refresh on a timer only while no run is active.
+function runActive(qc: QueryClient): boolean {
+  return !!qc.getQueryData<Activity>(["activity"])?.active_run;
+}
+
+// Trades refresh on a timer only while no run is active.
 function refreshUnlessRunning(qc: QueryClient) {
-  return () => (qc.getQueryData<Activity>(["activity"])?.active_run ? false : PORTFOLIO_REFRESH_MS);
+  return () => (runActive(qc) ? false : TRADES_REFRESH_MS);
+}
+
+// The portfolio re-prices at the API's interval while the market is open, slowly while it's closed
+// (to notice the open and runs that start), and not at all while a run works.
+export function portfolioRefreshMs(portfolio: Portfolio | undefined, running: boolean): number | false {
+  if (running || portfolio?.active_run) return false;
+  if (portfolio?.market?.is_market_open === false) return MARKET_CLOSED_REFRESH_MS;
+  const seconds = portfolio?.refresh_seconds;
+  return seconds && seconds > 0 ? seconds * 1000 : PORTFOLIO_REFRESH_MS;
+}
+
+// Live chart points: the value from each refresh, kept in this tab only and never saved (the
+// history table only gains points after trades and runs). They reset on reload, and points older
+// than the newest saved one are dropped, since the saved line already covers that time.
+export interface ValuePoint {
+  t: string;
+  value: number;
+}
+const MAX_LIVE_POINTS = 1000;
+let live: { account: string; points: ValuePoint[] } = { account: "", points: [] };
+
+function accountKey(p: Portfolio): string {
+  return `${p.starting_cash ?? ""}|${p.time_series?.[0]?.t ?? ""}`;
+}
+
+export function recordLiveValue(p: Portfolio, at: Date = new Date()): void {
+  const key = accountKey(p);
+  if (live.account !== key) live = { account: key, points: [] };
+  // Only a full, current valuation: not during a run, not with a price missing, not while closed.
+  if (p.active_run || p.prices_unavailable?.length || p.market?.is_market_open === false) return;
+  if (typeof p.portfolio_value !== "number") return;
+  live.points.push({ t: at.toISOString(), value: p.portfolio_value });
+  if (live.points.length > MAX_LIVE_POINTS) live.points.splice(0, live.points.length - MAX_LIVE_POINTS);
+}
+
+export function liveValues(p: Portfolio): ValuePoint[] {
+  if (live.account !== accountKey(p)) return [];
+  const saved = p.time_series ?? [];
+  const lastSaved = saved.length ? new Date(saved[saved.length - 1].t).getTime() : -Infinity;
+  return live.points.filter((pt) => new Date(pt.t).getTime() > lastSaved);
+}
+
+export function resetLiveValues(): void {
+  live = { account: "", points: [] };
 }
 
 export function usePortfolio() {
@@ -34,8 +85,12 @@ export function usePortfolio() {
   const qc = useQueryClient();
   return useQuery({
     queryKey: ["portfolio"],
-    queryFn: () => api<Portfolio>("/api/portfolio"),
-    refetchInterval: refreshUnlessRunning(qc),
+    queryFn: async () => {
+      const portfolio = await api<Portfolio>("/api/portfolio");
+      recordLiveValue(portfolio);
+      return portfolio;
+    },
+    refetchInterval: (query) => portfolioRefreshMs(query.state.data, runActive(qc)),
     refetchIntervalInBackground: false,
   });
 }

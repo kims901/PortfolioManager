@@ -166,3 +166,18 @@ The scripts were checked against `main` at fdd2bde (Dec 31, 2026). **The Planner
 
 
 Back to the [start](README.md).
+
+## Live dashboard refresh
+
+While the dashboard is open and visible, it calls `GET /api/portfolio` every
+`DASHBOARD_REFRESH_SECONDS` (30 by default, from `.env`) while the market is open, and every 5
+minutes while it's closed. With simulated prices the market always counts as open. Each refresh
+updates the value, the cards, the holdings and the allocation, and adds a dashed live point to the
+chart. Nothing is saved: the solid line is still the history saved after trades and runs, and the
+dashed points are gone after a reload.
+
+To watch it, open the browser's developer tools, Network tab, and filter on `portfolio`. To change
+the interval, edit `DASHBOARD_REFRESH_SECONDS` in `.env` and restart the local server; the page
+picks up the new value from its next call. A breakpoint at `backend/api/app.py` in `portfolio()`
+stops on every refresh, and `backend/shared/market_data.py` in `get_price()` shows whether a price
+came from the cache (`_cached`) or from Massive.
