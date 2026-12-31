@@ -1,0 +1,54 @@
+# 1. Set up the project
+
+You need **Python 3.13**, **uv**, **Node.js 22**, git and the AWS CLI.
+
+```bash
+brew install uv node@22 git awscli
+git clone https://github.com/kims901/PortfolioManager.git && cd PortfolioManager
+uv sync
+npm ci --prefix frontend
+npm ci --omit=dev --prefix backend/mcp_servers/node
+cp .env.example .env
+cp frontend/.env.example frontend/.env.local
+```
+
+## Fill in `.env` (repo root)
+
+| Variable | What to put there |
+| --- | --- |
+| `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | Your Clerk development keys (Clerk dashboard, API keys) |
+| `TAVILY_API_KEY` | Required: without it the Researcher's search fails |
+| `BEDROCK_AWS_PROFILE`, `BEDROCK_REGION` | The AWS profile from [step 2](2_AWS_PROFILE_AND_BEDROCK.md), and `us-east-1` |
+| `RUN_EVEN_WHEN_MARKET_IS_CLOSED` | `True` to debug outside 9:30 AM to 4 PM New York time, on weekends and on holidays |
+| `MASSIVE_API_KEY` | Optional: live prices and Massive's MCP server. Leave it empty for simulated prices |
+
+`USE_MANY_MODELS=True` (already in `.env.example`) lets you pick a model for each agent in the
+app's Settings page.
+
+## Fill in `frontend/.env.local`
+
+```bash
+VITE_CLERK_PUBLISHABLE_KEY=pk_test_...   # the same publishable key as in .env
+VITE_CLERK_JWT_TEMPLATE=portfolio-manager
+```
+
+## Set up Clerk once
+
+The API only accepts tokens made with its JWT template. Create it once (safe to run again):
+
+```bash
+uv run --env-file .env python scripts/configure_clerk.py --template portfolio-manager --audience portfolio-manager-api
+```
+
+Without it you can sign in, but every API call answers 401.
+
+## Check the setup without any keys
+
+```bash
+uv run python -m backend.agents.local_cycle
+```
+
+This runs two whole mocked runs (a trade run, then a rebalance run) with the real Planner,
+Researcher, Trader, MCP servers and database code. It should end with `Local cycle: PASSED`.
+
+Next: [2. AWS profile and Bedrock models](2_AWS_PROFILE_AND_BEDROCK.md)
