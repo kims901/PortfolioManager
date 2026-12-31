@@ -35,9 +35,9 @@ def counting_client(calls: list[str], delay: float = 0.0):  # type: ignore[no-un
             time.sleep(delay)
             return mock.Mock(price=123.45)
 
-        client = mock.Mock()
-        client.get_last_trade.side_effect = last_trade
-        return client
+        fake = mock.Mock()
+        fake.get_last_trade.side_effect = last_trade
+        return fake
 
     return factory
 
@@ -85,7 +85,12 @@ def test_api_price_cache_uses_the_dashboard_interval(monkeypatch):
 
 @pytest.mark.parametrize(
     ("raw", "expected"),
-    [(30, 30), (1, MIN_DASHBOARD_REFRESH_SECONDS), (0, MIN_DASHBOARD_REFRESH_SECONDS), (10_000, MAX_DASHBOARD_REFRESH_SECONDS)],
+    [
+        (30, 30),
+        (1, MIN_DASHBOARD_REFRESH_SECONDS),
+        (0, MIN_DASHBOARD_REFRESH_SECONDS),
+        (10_000, MAX_DASHBOARD_REFRESH_SECONDS),
+    ],
 )
 def test_refresh_seconds_is_kept_in_range(raw, expected):
     assert dashboard_refresh_seconds(raw) == expected
@@ -113,12 +118,15 @@ def test_refresh_default_matches_every_config_file():
         infra,
     )
     assert "DASHBOARD_REFRESH_SECONDS: !Ref DashboardRefreshSeconds" in infra
-    assert "DashboardRefreshSeconds=${DASHBOARD_REFRESH_SECONDS}" in (ROOT / ".github/workflows/_deploy.yml").read_text()
+    deploy = (ROOT / ".github/workflows/_deploy.yml").read_text()
+    assert "DashboardRefreshSeconds=${DASHBOARD_REFRESH_SECONDS}" in deploy
 
 
 def test_polling_at_the_minimum_stays_under_the_rate_limit():
     hooks = (ROOT / "frontend/src/hooks.ts").read_text()
-    trades_ms = int(re.search(r"export const TRADES_REFRESH_MS = ([\d_]+);", hooks).group(1).replace("_", ""))  # type: ignore[union-attr]
+    match = re.search(r"export const TRADES_REFRESH_MS = ([\d_]+);", hooks)
+    assert match
+    trades_ms = int(match.group(1).replace("_", ""))
     idle = 60 // MIN_DASHBOARD_REFRESH_SECONDS + 60_000 // trades_ms  # portfolio + trades, no run active
     one_offs = 8
     limit = next(f.default for f in dataclasses.fields(Settings) if f.name == "api_requests_per_minute")
@@ -127,9 +135,8 @@ def test_polling_at_the_minimum_stays_under_the_rate_limit():
 
 
 def test_portfolio_sends_the_interval_and_saves_nothing(client, repo, onboarded):  # noqa: F811
-    app.dependency_overrides[get_app_settings] = lambda: dataclasses.replace(
-        get_settings(), dashboard_refresh_seconds=20
-    )
+    settings = dataclasses.replace(get_settings(), dashboard_refresh_seconds=20)
+    app.dependency_overrides[get_app_settings] = lambda: settings
     try:
         before = repo.value_history(onboarded)
         for _ in range(3):
