@@ -13,6 +13,7 @@ import {
   type Run,
   type RunEvent,
   type RunMode,
+  type RunTrace,
   type ScheduleConfig,
   type ScheduleResponse,
   type StrategyResponse,
@@ -59,9 +60,10 @@ export function useActivity() {
     queryFn: async () => {
       const wasRunning = !!qc.getQueryData<Activity>(["activity"])?.active_run;
       const activity = await api<Activity>("/api/activity?last_n=60");
-      // A run just ended (a scheduled one too): portfolio and trades start refreshing again.
+      // A run just ended (a scheduled one too): portfolio and trades start refreshing again, and
+      // the Trace card shows the finished run.
       if (wasRunning && !activity.active_run) {
-        for (const key of ["portfolio", "trades"]) void qc.invalidateQueries({ queryKey: [key] });
+        for (const key of ["portfolio", "trades", "runs", "run-trace"]) void qc.invalidateQueries({ queryKey: [key] });
       }
       return activity;
     },
@@ -110,6 +112,23 @@ export function useRuns() {
   });
 }
 
+// The latest runs, for the Trace card's run picker. Never polled: the list refreshes when a run
+// starts (Run now) or ends, so the card adds no requests while a run works.
+export function useRecentRuns() {
+  const api = useApi();
+  return useQuery({ queryKey: ["runs", "recent"], queryFn: () => api<Run[]>("/api/runs?limit=10") });
+}
+
+// One run's trace. Fetched when picked, again when the run ends, and when the user presses Refresh.
+export function useRunTrace(runId: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["run-trace", runId],
+    enabled: !!runId,
+    queryFn: () => api<RunTrace>(`/api/runs/${encodeURIComponent(runId ?? "")}/trace`),
+  });
+}
+
 // A run is over once its status is anything but queued or running.
 export function isRunOver(status: string | undefined): boolean {
   return !!status && status !== "queued" && status !== "running";
@@ -128,7 +147,7 @@ export function useRun(runId: string | null) {
     queryFn: async () => {
       const run = await api<Run>(`/api/runs/${encodeURIComponent(runId ?? "")}`);
       if (isRunOver(run.status)) {
-        for (const key of ["activity", "runs", "portfolio", "trades", "strategy", "run-events"]) {
+        for (const key of ["activity", "runs", "portfolio", "trades", "strategy", "run-events", "run-trace"]) {
           void qc.invalidateQueries({ queryKey: [key] });
         }
       }

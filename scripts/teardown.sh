@@ -65,7 +65,7 @@ done
 if [[ "$DELETE_DATA" == "true" ]]; then
   MEMORY="$(output "${PREFIX}-data" MemoryBucketName)"
   TABLES=()
-  for t in Accounts Trades History Strategies Runs Logs Limits; do TABLES+=("$(output "${PREFIX}-data" "${t}TableName")"); done
+  for t in Accounts Trades History Strategies Runs Logs Traces Limits; do TABLES+=("$(output "${PREFIX}-data" "${t}TableName")"); done
 fi
 delete_stack "${PREFIX}-data"
 if [[ "$DELETE_DATA" == "true" ]]; then

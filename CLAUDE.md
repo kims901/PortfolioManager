@@ -16,7 +16,7 @@ Scheduler, all defined in CloudFormation and deployed by GitHub Actions to us-ea
 | `backend/api/` | FastAPI app (`app.py`), dependencies (`deps.py`), Lambda handler |
 | `backend/agents/` | Planner, Researcher, Trader Lambdas, prompts (`templates.py`), MCP launch config, local mocked cycle |
 | `backend/mcp_servers/` | Accounts, Market Data (simulator), Push, safe Fetch MCP servers; `node/` pins Tavily + memory servers |
-| `backend/shared/` | Config, secrets, Bedrock model adapter, premium users (`plans.py`), DynamoDB repository, money/symbols, prices, market hours, limits, schedules, memory store, auth |
+| `backend/shared/` | Config, secrets, Bedrock model adapter, premium users (`plans.py`), run traces (`run_trace.py`), DynamoDB repository, money/symbols, prices, market hours, limits, schedules, memory store, auth |
 | `backend/cleanup/` | Daily Lambda that removes data for users deleted in Clerk |
 | `backend/tests/` | pytest suite (all outside services mocked) |
 | `infra/` | `foundation.yaml`, `data.yaml`, `backend.yaml`, `frontend.yaml` |
@@ -51,7 +51,9 @@ cd frontend && npm run dev                      # site on :5173, proxies /api to
   `backend/shared/config.py` sized so a full run fits Lambda's 15 minutes.
 - Logging: use `log` with `extra={...}` fields, never string-built secrets. Wrap a new step in
   `observability.span(...)` and call other Lambdas only through `shared/invoke.py`, so the
-  run ID and span IDs follow the work (see "Logging and tracing" in docs/ARCHITECTURE.md).
+  run ID and span IDs follow the work (see "Logging and tracing" in docs/ARCHITECTURE.md). Give a
+  run step `trace_kind="step"` and a `trace_name` to show it on the dashboard's Trace card
+  (`shared/run_trace.py`); traces hold names and timings only, never prompts or tool arguments.
 - Frontend: TanStack Query for data, polling rules in `src/hooks.ts`; reuse the CSS
   variables in `styles.css` for both themes.
 - Tests mock AWS (moto), Clerk, LLMs (`agents.testing.ScriptedModel`, or a stub Bedrock client) and prices.

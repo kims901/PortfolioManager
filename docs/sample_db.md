@@ -2,7 +2,7 @@
 
 What the app stores, with one sample record per table. All IDs and values are made up. Field names and formats come from `backend/shared/db.py`, `backend/shared/limits.py`, `backend/shared/memory_store.py` and `infra/data.yaml`. DynamoDB stores numbers as `Decimal`; they are shown here as plain numbers.
 
-Every table's partition key is the Clerk user ID (`user_id`, the `sub` of the verified token), so each query only reaches one user's rows. All seven tables have encryption, point-in-time recovery and deletion protection. When a user is deleted in Clerk, the daily cleanup Lambda (`backend/cleanup/`) removes their rows and memory file.
+Every table's partition key is the Clerk user ID (`user_id`, the `sub` of the verified token), so each query only reaches one user's rows. All eight tables have encryption, point-in-time recovery and deletion protection. When a user is deleted in Clerk, the daily cleanup Lambda (`backend/cleanup/`) removes their rows and memory file.
 
 | Table | Key | What one row is | Expires |
 |---|---|---|---|
@@ -12,6 +12,7 @@ Every table's partition key is the Clerk user ID (`user_id`, the `sub` of the ve
 | Strategies | `user_id` + `version` | One version of the strategy text | No |
 | Runs | `user_id` + `run_id` | One agent run and its status | No |
 | Logs | `user_id` + `sk` (`<time>#<random>`) | One activity line for the Run now window | After 14 days (`ttl`) |
+| Traces | `user_id` + `sk` (`<run_id>#<span_id>`) | One span of a run's trace for the dashboard's Trace card | After 30 days (`ttl`) |
 | Limits | `user_id` + `key` | A lock, a counter or an idempotency key | Yes (`ttl`) |
 
 ## 1. Accounts
@@ -150,7 +151,29 @@ Written by `Repository.write_log`. The Run now window reads them by run ID.
 
 Tool lines also carry `tool` (the tool's name only, never its arguments) and `phase` (`start` or `end`). DynamoDB deletes the row after `ttl`, 14 days (`LOG_TTL_DAYS`).
 
-## 7. Limits
+## 7. Traces
+
+One span of a run's trace, for the dashboard's Trace card (`backend/shared/run_trace.py`). Steps and agents are saved when they start and get `ended_at` when they end; model and tool calls are saved whole when they end. `kind` is `run`, `lambda`, `step`, `agent`, `llm` or `tool`. A model call has `model` and `tokens`; a tool call from an MCP server has `server`. Names and times only: no prompts, tool arguments or model output. `parent_id` joins the spans of the three Lambdas into one tree.
+
+```json
+{
+  "user_id": "user_2EXAMPLEabc123",
+  "sk": "r-20270101T143000Z-7c1e9a2b#8f3a61d0c2b47e95",
+  "run_id": "r-20270101T143000Z-7c1e9a2b",
+  "span_id": "8f3a61d0c2b47e95",
+  "parent_id": "span_5d2f8c1a9b3e4f6a7c8d9e0f",
+  "kind": "llm",
+  "name": "openai.gpt-oss-120b-1:0",
+  "model": "openai.gpt-oss-120b-1:0",
+  "tokens": 1842,
+  "error": false,
+  "started_at": "2027-01-01T14:30:21.412Z",
+  "ended_at": "2027-01-01T14:30:24.087Z",
+  "ttl": 1800376224
+}
+```
+
+## 8. Limits
 
 Short-lived locks and counters from `backend/shared/limits.py` and `Repository.execute_trade`. Every row expires by `ttl`. The run lock while a run is going:
 

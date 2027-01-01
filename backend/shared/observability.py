@@ -27,7 +27,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Protocol
 
 from agents import Span, Trace, TracingProcessor
 
@@ -46,6 +46,31 @@ MAX_TRACEBACK_CHARS = 4000
 
 # Fields bound to the current request, run or step. Each block gets its own copy.
 _context: ContextVar[dict[str, Any] | None] = ContextVar("pm_log_context", default=None)
+
+
+class TraceSink(Protocol):
+    """Saves a run's trace spans (``run_trace.RunTraceRecorder``); never raises."""
+
+    def start(self, span_id: str, parent_id: str | None, kind: str, name: str, **attrs: Any) -> None: ...
+
+    def end(self, span_id: str, error: bool = False, **attrs: Any) -> None: ...
+
+    def record(
+        self,
+        span_id: str,
+        parent_id: str | None,
+        kind: str,
+        name: str,
+        started_at: str | None,
+        ended_at: str | None,
+        error: bool = False,
+        **attrs: Any,
+    ) -> None: ...
+
+
+# The run whose trace the current block saves (set by the Planner, Researcher and Trader).
+# Kept apart from the log context, because it holds the recorder, which never goes in a log line.
+_trace_sink: ContextVar[TraceSink | None] = ContextVar("pm_trace_sink", default=None)
 
 # Attributes every LogRecord has; anything else on a record came from ``extra``.
 _RECORD_ATTRS = set(logging.LogRecord("", 0, "", 0, "", None, None).__dict__) | {"message", "asctime", "taskName"}
@@ -70,6 +95,20 @@ def new_span_id() -> str:
 
 def current_context() -> dict[str, Any]:
     return dict(_context.get() or {})
+
+
+def current_trace_sink() -> TraceSink | None:
+    return _trace_sink.get()
+
+
+@contextmanager
+def trace_to(sink: TraceSink | None) -> Iterator[None]:
+    """Save the trace spans of every step (and agent span) inside the block through ``sink``."""
+    token = _trace_sink.set(sink)
+    try:
+        yield
+    finally:
+        _trace_sink.reset(token)
 
 
 def current_span_id() -> str | None:
@@ -148,16 +187,29 @@ def span(name: str, **fields: Any) -> Iterator[dict[str, Any]]:
     unless ``parent_span_id`` is passed (a step started by another Lambda). The yielded
     dict can be filled with result fields (tokens, status, ...) for the finish line.
     An exception is logged with its traceback and raised again.
+
+    With ``trace_kind`` (run, lambda or step) the step is also saved as a span of the run's
+    trace when a recorder is set (``trace_to``); ``trace_name`` is its label there, and
+    ``trace_parent`` a parent for the trace only (the agent tool span that started it).
     """
     parent = fields.pop("parent_span_id", None) or current_span_id()
-    with log_context(**fields, span=name, span_id=new_span_id(), parent_span_id=parent):
+    trace_kind = fields.pop("trace_kind", None)
+    trace_name = fields.pop("trace_name", None) or name
+    trace_parent = fields.pop("trace_parent", None) or parent
+    span_id = new_span_id()
+    sink = _trace_sink.get() if trace_kind else None
+    with log_context(**fields, span=name, span_id=span_id, parent_span_id=parent):
         result: dict[str, Any] = {}
         started = time.monotonic()
         log.info(f"{name} started")
+        if sink is not None:
+            sink.start(span_id, trace_parent, str(trace_kind), str(trace_name), model=fields.get("model"))
         try:
             yield result
         except BaseException as e:
             duration_ms = round((time.monotonic() - started) * 1000)
+            if sink is not None:
+                sink.end(span_id, error=True)
             extra = {"duration_ms": duration_ms, "outcome": "error", **result}
             if getattr(e, "_pm_logged", False):  # the traceback is already in an inner step's line
                 log.error(f"{name} failed", extra={**extra, **error_fields(e)})
@@ -168,6 +220,9 @@ def span(name: str, **fields: Any) -> Iterator[dict[str, Any]]:
             raise
         duration_ms = round((time.monotonic() - started) * 1000)
         outcome = result.pop("outcome", "ok")
+        if sink is not None:
+            tokens = result.get("tokens")
+            sink.end(span_id, error=outcome not in ("ok", "fallback"), tokens=tokens if tokens else None)
         level = logging.INFO if outcome == "ok" else logging.WARNING
         log.log(level, f"{name} finished", extra={"duration_ms": duration_ms, "outcome": outcome, **result})
 

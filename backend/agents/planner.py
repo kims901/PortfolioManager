@@ -44,9 +44,18 @@ from backend.shared.models import (
     TraderResponse,
 )
 from backend.shared.money import iso
-from backend.shared.observability import current_span_id, emit_metric, log_context, setup_logging, span, user_ref
+from backend.shared.observability import (
+    current_span_id,
+    emit_metric,
+    log_context,
+    setup_logging,
+    span,
+    trace_to,
+    user_ref,
+)
 from backend.shared.plans import premium_status_for_run
 from backend.shared.portfolio import facts_text, performance_facts, portfolio_value
+from backend.shared.run_trace import RunTraceRecorder
 
 log = setup_logging()
 
@@ -137,11 +146,13 @@ def _pause_schedule(deps: PlannerDeps, user_id: str, account: dict[str, Any]) ->
 
 
 def run_planner(event: PlannerEvent, deps: PlannerDeps) -> dict[str, Any]:
-    """One traced run: every log line inside carries the run ID, and each step is a span."""
+    """One traced run: every log line inside carries the run ID, and each step is a span. The steps
+    and agent calls are also saved as the run's trace (the dashboard's Trace card)."""
     run_id = event.run_id or new_id("r-")
     with (
         log_context(run_id=run_id, user=user_ref(event.user_id), component="planner", trigger=event.trigger),
-        span("run", parent_span_id=event.parent_span_id) as step,
+        trace_to(RunTraceRecorder(deps.repo, event.user_id, run_id)),
+        span("run", parent_span_id=event.parent_span_id, trace_kind="run", trace_name="Planner run") as step,
     ):
         out = _run_planner(event, deps, run_id)
         step["status"] = out["status"]
@@ -255,7 +266,9 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
         stage = "focus"
         facts = performance_facts(repo, user_id, prices)
         strategy = str(account.get("strategy") or "")
-        with span("choose focus", model=planner_model) as focus_step:
+        with span(
+            "choose focus", model=planner_model, trace_kind="step", trace_name="Choose research focus"
+        ) as focus_step:
             try:
                 focus = asyncio.run(decide_focus(mode, strategy, facts_text(facts), user_id, run_id, planner_model))
             except Exception as e:  # noqa: BLE001 - fall back to a focus chosen in code

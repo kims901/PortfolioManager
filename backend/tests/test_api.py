@@ -314,6 +314,27 @@ def test_run_events_list_each_agents_work_for_that_run_only(client, repo):
     assert client.get(f"/api/runs/{run_id}/events", headers=auth("user_bob")).status_code == 404
 
 
+def test_run_trace_is_for_the_users_own_runs_only(client, repo):
+    from backend.shared.run_trace import RunTraceRecorder
+
+    onboard(client)
+    with mock.patch.object(app_module, "invoke_async"):
+        run_id = client.post("/api/runs", headers=auth()).json()["run_id"]
+    assert client.get(f"/api/runs/{run_id}/trace", headers=auth()).json()["spans"] == []
+    recorder = RunTraceRecorder(repo, "user_alice", run_id)
+    recorder.start("a", None, "run", "Planner run")
+    recorder.record("b", "a", "llm", "openai.gpt-oss-120b-1:0", None, None, model="openai.gpt-oss-120b-1:0", tokens=50)
+    recorder.record("c", "a", "tool", "get_price", None, None, server="market")
+    RunTraceRecorder(repo, "user_alice", "r-other").start("z", None, "run", "Other run")
+
+    trace = client.get(f"/api/runs/{run_id}/trace", headers=auth()).json()
+    assert trace["active"] is True and [s["kind"] for s in trace["spans"]] == ["run", "llm", "tool"]
+    assert trace["summary"]["llm_calls"]["count"] == 1 and trace["summary"]["tokens"] == 50
+    assert trace["summary"]["tool_calls"]["names"] == ["get_price"] and trace["spans"][2]["server"] == "market"
+    assert client.get(f"/api/runs/{run_id}/trace", headers=auth("user_bob")).status_code == 404
+    assert client.get("/api/runs/r-other/trace", headers=auth()).status_code == 404  # no such run of hers
+
+
 def test_clear_activity_deletes_only_the_activity_log(client, repo):
     onboard(client)
     repo.write_log("user_alice", "trace", "Run started (trade)", run_id="r-1", agent="planner")
@@ -556,9 +577,11 @@ def test_delete_account_removes_schedule_data_memory_and_clerk_user(client, repo
     client.put("/api/schedule", json={"enabled": True, "kind": "interval", "minutes": 30}, headers=auth(premium=True))
     s3 = boto3.client("s3", region_name="us-east-1")
     s3.put_object(Bucket=get_settings().memory_bucket, Key=memory_key("user_alice"), Body=b"db")
+    repo.put_trace_span("user_alice", "r-1", "a", kind="run", name="Planner run", started_at="2027-01-01T10:00:00Z")
     r = client.request("DELETE", "/api/account", json={"confirm": "DELETE"}, headers=auth())
     assert r.status_code == 200
     assert repo.find_account("user_alice") is None
+    assert repo.read_trace("user_alice", "r-1") == []
     assert client.clerk.deleted == ["user_alice"]
     assert not s3.list_object_versions(Bucket=get_settings().memory_bucket, Prefix="memory/user_alice/").get("Versions")
     with pytest.raises(Exception):

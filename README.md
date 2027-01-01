@@ -190,6 +190,9 @@ For example, 10 users on a schedule 5 times a day plus 15 Run now runs a day is 
 runs a month, so about $27 on gpt-oss-120b or about $1,100 if everyone used GPT-5.5, plus a paid
 Tavily plan at that volume.
 
+Each run's trace (the dashboard's Trace card) adds about 60 small DynamoDB writes per run, a
+fraction of a cent, and expires after 30 days.
+
 Each run in the app shows its real token count. Set `MONTHLY_BUDGET_USD` and `ALARM_EMAIL` for a
 budget alert, and `DAILY_RUN_CAP` to bound model spend per user.
 

@@ -63,6 +63,7 @@ from backend.shared.models import Mode
 from backend.shared.money import iso, money, utc_now
 from backend.shared.observability import emit_metric, log_context, new_span_id, setup_logging
 from backend.shared.plans import is_premium
+from backend.shared.run_trace import trace_view
 from backend.shared.schedules import PRESETS, ScheduleConfig, ScheduleManager
 from backend.shared.strategy_guard import GUARD_UNAVAILABLE, GuardUnavailable, GuardVerdict
 from backend.shared.styles import STYLES, style_list
@@ -551,6 +552,17 @@ def run_events(run_id: str, user: Principal = Depends(current_user), repo: Repos
         if row.get("agent") in AGENT_IDS
     ]
     return {"events": events}
+
+
+@app.get("/api/runs/{run_id}/trace")
+def run_trace(run_id: str, user: Principal = Depends(current_user), repo: Repository = Depends(get_repo)) -> Any:
+    """The run's trace for the dashboard's Trace card: the run, its agent Lambda calls, steps, agents,
+    model calls (model and tokens) and tool calls (name and server), with start offsets and durations.
+    Only the signed-in user's own runs; names and timings only, never prompts or tool arguments."""
+    run = repo.get_run(user.user_id, run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return trace_view(run, repo.read_trace(user.user_id, run_id))
 
 
 @app.post("/api/runs/{run_id}/cancel")

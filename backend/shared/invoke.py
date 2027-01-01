@@ -1,9 +1,9 @@
 """Invoking the agent Lambdas, with logging, tracing and clear errors.
 
 Every call is a traced step (see ``observability.span``): one log line when it starts and
-one when it ends, with the target function, duration, payload size and outcome. The
-caller's span ID goes into the payload as ``parent_span_id``, so the called Lambda's log
-lines link back to the step that called it.
+one when it ends, with the target function, duration, payload size and outcome. A
+synchronous call's own span ID goes into the payload as ``parent_span_id`` (for a start,
+the caller's), so the called Lambda's log lines and trace spans link back to the call.
 
 Failures raise ``AgentInvokeError`` with a ``kind`` that says what went wrong:
 ``timeout`` (no answer in time; the function may still be running), ``throttled``,
@@ -129,9 +129,17 @@ def _fail(function: str, e: Exception, step: dict[str, Any]) -> AgentInvokeError
     return err
 
 
+def _label(function: str) -> str:
+    """The label of a call in the run's trace, e.g. Researcher Lambda."""
+    return f"{_role(function).capitalize()} Lambda"
+
+
 def invoke_sync(function: str, payload: dict[str, Any], read_timeout: int) -> dict[str, Any]:
-    payload = _with_parent(payload)
-    with span("agent call", target=short_name(function), invocation="sync") as step:
+    with span(
+        "agent call", target=short_name(function), invocation="sync", trace_kind="lambda", trace_name=_label(function)
+    ) as step:
+        # The called Lambda's work hangs under this call, in the logs and in the run's trace.
+        payload = {**payload, "parent_span_id": current_span_id()}
         result: Any
         try:
             if function in _local_handlers:

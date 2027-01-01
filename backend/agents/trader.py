@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from agents import Agent, FunctionTool, ModelSettings, function_tool
+from agents import Agent, FunctionTool, ModelSettings, function_tool, get_current_span
 
 from backend.agents.cancel import CancelHooks, RunCancelled
 from backend.agents.common import (
@@ -45,9 +45,11 @@ from backend.shared.observability import (
     log_context,
     setup_logging,
     span,
+    trace_to,
     user_ref,
 )
 from backend.shared.portfolio import facts_text, performance_facts
+from backend.shared.run_trace import RunTraceRecorder
 
 log = setup_logging()
 
@@ -73,7 +75,14 @@ class FollowUpResearch:
                 log.info("follow-up research refused: not enough time", extra={"seconds_left": left})
                 return "Not enough time left in this run for more research. Decide with what you have."
             self.count += 1
-            with span("follow-up research", followup=self.count) as step:
+            tool_span = get_current_span()  # the agent's "Researcher" tool call, for the run's trace
+            with span(
+                "follow-up research",
+                followup=self.count,
+                trace_kind="step",
+                trace_name="Ask the Researcher",
+                trace_parent=str(tool_span.span_id) if tool_span is not None else None,
+            ) as step:
                 payload = ResearchRequest(
                     user_id=self.req.user_id,
                     run_id=self.req.run_id,
@@ -112,7 +121,14 @@ async def run_trader(
 ) -> TraderResponse:
     with (
         log_context(run_id=req.run_id, user=user_ref(req.user_id), component="trader", mode=req.mode),
-        span("trade", parent_span_id=req.parent_span_id, model=req.model) as step,
+        trace_to(RunTraceRecorder(repo, req.user_id, req.run_id)),
+        span(
+            "trade",
+            parent_span_id=req.parent_span_id,
+            model=req.model,
+            trace_kind="step",
+            trace_name="Trade" if req.mode == "trade" else "Rebalance",
+        ) as step,
     ):
         resp = await _run_trader(req, repo, server_factory, invoke)
         step.update(

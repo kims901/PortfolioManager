@@ -170,6 +170,45 @@ export interface RunEvent {
   message: string;
 }
 
+// A run's trace (GET /api/runs/{id}/trace): the run, its agent Lambda calls, steps, agents,
+// model calls and tool calls, in tree order. Names, timings and token counts only.
+export type TraceKind = "run" | "lambda" | "step" | "agent" | "llm" | "tool";
+
+export interface TraceSpan {
+  id: string;
+  parent_id: string | null;
+  depth: number;
+  kind: TraceKind;
+  name: string;
+  model: string | null; // the Bedrock model ID of a model call
+  server: string | null; // the MCP server of a tool call
+  tokens: number | null;
+  error: boolean;
+  start_ms: number; // from the start of the trace
+  duration_ms: number | null; // null while the span is still going
+}
+
+export interface TraceCount {
+  count: number;
+  names: string[];
+}
+
+export interface RunTrace {
+  run_id: string;
+  status: string;
+  active: boolean;
+  spans: TraceSpan[];
+  summary: {
+    duration_ms: number;
+    agents: TraceCount;
+    lambdas: TraceCount;
+    llm_calls: TraceCount;
+    tool_calls: TraceCount;
+    tokens: number;
+    errors: number;
+  } | null;
+}
+
 export interface ModelChoice {
   id: string;
   label: string;
