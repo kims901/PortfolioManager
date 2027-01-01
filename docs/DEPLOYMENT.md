@@ -67,12 +67,12 @@ minimum permissions (`contents: read`, plus `id-token: write` only for the deplo
 |---|---|---|
 | `RUN_EVERY_N_MINUTES` | 60 | Starting value for a custom interval (minimum 15). New schedules default to the "once a day at 9:45 on weekdays" preset |
 | `RUN_EVEN_WHEN_MARKET_IS_CLOSED` | false | When false, the Planner stops before any LLM call if NYSE is closed (simulator mode is always open) |
-| `USE_MANY_MODELS` | true | When true, each user picks a planner, a trader and a researcher model in Settings (Amazon, OpenAI or DeepSeek models on Bedrock). When false, everyone uses OpenAI gpt-oss-120b for all three. Premium rules are under "Amazon Bedrock" |
+| `USE_MANY_MODELS` | false | When true, each user picks a planner, a trader and a researcher model in Settings (Amazon, OpenAI or DeepSeek models on Bedrock). When false (the current setting, because the AWS Free plan can't call the cross-Region Nova and OpenAI GPT models), everyone uses OpenAI gpt-oss-120b for all three. Premium rules are under "Amazon Bedrock" |
 | `DAILY_RUN_CAP` | 24 | Agent runs per user per UTC day |
 | `API_REQUESTS_PER_MINUTE` | 25 | Signed-in API requests per user per minute (429 after that); 0 turns it off |
 | `ENABLE_WAF`, `WAF_RATE_LIMIT` | true, 1000 | Per-IP rate rule on CloudFront (requests per 5 minutes) |
 | `AGENT_RESERVED_CONCURRENCY` | 0 | Reserved concurrency on agent Lambdas; 0 is off |
-| `USE_CLOUDFRONT_FREE_PLAN` | true | Subscribe the distribution to CloudFront's free flat-rate plan (WAF included, so no WAF bill). Needs `ENABLE_WAF`; drops the AWS IP reputation rule, which the plan doesn't allow. Set false if your account can't use the plan |
+| `USE_CLOUDFRONT_FREE_PLAN` | false | Subscribe the distribution to CloudFront's free flat-rate plan (WAF included, so no WAF bill). Needs `ENABLE_WAF`; drops the AWS IP reputation rule, which the plan doesn't allow. Off because an account on the AWS Free plan can't use it (about $7 a month for WAF instead); set true after upgrading to the Paid plan |
 | `LOG_RETENTION_DAYS` | 30 | CloudWatch log retention |
 | `ALARM_EMAIL`, `MONTHLY_BUDGET_USD` | empty, 0 | Alarm emails and an optional AWS Budgets alert |
 | `DOMAIN_NAME`, `CERTIFICATE_ARN`, `HOSTED_ZONE_ID` | empty | Optional custom domain. Give a us-east-1 ACM certificate, or a Route 53 zone to create and validate one |
