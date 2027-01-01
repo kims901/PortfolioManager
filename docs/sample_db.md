@@ -119,8 +119,23 @@ Created by `run_now` in `backend/api/app.py` (or by the Planner for scheduled ru
   "queued_at": "2026-12-26T19:06:30Z",
   "started_at": "2026-12-26T19:06:31Z",
   "agent": "trader",
-  "focus": "Large-cap tech earnings this week",
-  "brief": "MSFT beat estimates; NVDA flat after export news; ...",
+  "focus": {
+    "focus": "Look into this week's large-cap tech earnings and how they affect MSFT and NVDA.",
+    "symbols": ["MSFT", "NVDA"],
+    "reason": "Both are held, and the strategy caps any one position at 30%."
+  },
+  "brief": {
+    "summary": "MSFT beat estimates and raised cloud guidance. NVDA was flat after new export news. Analysts expect large-cap tech to stay strong into January.",
+    "findings": [
+      { "claim": "MSFT beat Q2 estimates and raised cloud guidance.", "symbols": ["MSFT"], "source_index": 0 },
+      { "claim": "NVDA closed flat after the export announcement.", "symbols": ["NVDA"], "source_index": 1 }
+    ],
+    "sources": [
+      { "title": "Example News: Microsoft beats estimates", "url": "https://news.example.com/msft-q2", "date": "2026-12-23" },
+      { "title": "Example Markets: Chip stocks and export rules", "url": "https://markets.example.com/nvda-exports", "date": "2026-12-24" }
+    ],
+    "as_of": "2026-12-26T19:07:58Z"
+  },
   "appraisal": "Added to MSFT after earnings; cash kept at about 64%.",
   "trades": 1,
   "followups": 0,
@@ -129,6 +144,8 @@ Created by `run_now` in `backend/api/app.py` (or by the Planner for scheduled ru
   "finished_at": "2026-12-26T19:09:43Z"
 }
 ```
+
+`focus` is the Planner's `ResearchFocus` (what the Researcher should look into, up to 8 symbols, and why), saved as the Researcher starts. `brief` is the Researcher's `ResearchBrief` (a 3 to 6 sentence summary, up to 12 findings, the sources and when the research was done), saved before the Trader starts. Both are in `backend/shared/models.py`.
 
 A failed run has `status: "failed"` (or `research_failed`) with `error` and `error_type` filled in. A cancelled run has `status: "cancelled"` and `cancel_requested: true`. Other statuses are `queued`, `running` and the `skipped_*` values (most are listed in `RunStatus` in `backend/shared/models.py`).
 
