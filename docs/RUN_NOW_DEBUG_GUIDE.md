@@ -434,7 +434,7 @@ fields @timestamp, run_id, trigger, status, duration_s, tokens
 | `research_failed`, `timeout` | Researcher `research timed out after 170 s` | Slow search or model; check the slowest steps |
 | `model_auth`, “Bedrock AccessDeniedException” | `agent generation error` | IAM `BedrockModels` statement doesn’t list the model, or model access isn’t enabled |
 | `model_rate_limited` | Same | Bedrock `ThrottlingException`; no retries by design |
-| `max_turns` | Agent span failed | The agent needed more than 20 turns |
+| `max_turns` | Agent span failed | The agent needed more than 20 turns (30 for the Trader, which only fails this way when it made no trade) |
 | `failed`, “trade step: … timeout” | Planner `agent call failed` with `kind=timeout` | The Trader ran past its wait; look for `trader timed out` in the trader log |
 | `failed`, `function_error` | Planner `agent call failed`; traceback in the target’s log group | The Researcher or Trader Lambda crashed or ran out of memory |
 | `cancelled` | API `run cancelled by the user`; agent logs `research stopped` or `trader stopped` | The user pressed Cancel run |

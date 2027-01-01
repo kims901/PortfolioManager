@@ -69,6 +69,10 @@ def starting_balance(account: dict[str, Any] | None) -> Decimal:
 
 SPREAD = "0.002"
 MAX_TURNS = 20  # lower = fewer tokens per run; a run that needs more turns fails with max_turns
+# The Trader makes one tool call per turn (parallel tool calls are off, so trades stay in order), and
+# a normal run spends turns on a follow-up question, several price lookups, the trades, the push and
+# its appraisal, so it gets more turns than the Researcher. Each extra turn resends the conversation.
+TRADER_MAX_TURNS = 30
 MAX_FOLLOWUP_RESEARCH = 1
 MAX_TRADES_PER_RUN = 10
 MAX_STRATEGY_CHARS = 4000

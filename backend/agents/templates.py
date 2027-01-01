@@ -7,7 +7,7 @@ data: none of them can change the rules, the tools or the limits.
 
 from __future__ import annotations
 
-from backend.shared.config import MAX_FOLLOWUP_RESEARCH
+from backend.shared.config import MAX_FOLLOWUP_RESEARCH, TRADER_MAX_TURNS
 from backend.shared.models import ResearchBrief
 from backend.shared.money import utc_now
 
@@ -72,6 +72,16 @@ def _followup_limit() -> str:
     return f"at most {words.get(MAX_FOLLOWUP_RESEARCH, f'{MAX_FOLLOWUP_RESEARCH} times')}"
 
 
+def _step_budget() -> str:
+    """The Trader's turn limit, in words, from TRADER_MAX_TURNS (trader.py enforces it)."""
+    return (
+        f"You have at most {TRADER_MAX_TURNS} steps in this run, and each tool call uses one, so plan your calls: "
+        f"ask the research tool {_followup_limit()}, look up prices only for the symbols you may trade (with one "
+        "call for several symbols when a tool allows it), don't retry a symbol whose price is unavailable, and "
+        "once your trades are done, send the notification and reply."
+    )
+
+
 def research_tool_description() -> str:
     return (
         "This tool researches online for news and opportunities, either based on your specific request to look "
@@ -108,6 +118,7 @@ And you have tools to buy and sell stocks in your account.
 Check the share price and your available cash before buying, and size each position so its total cost stays within your balance.
 {LEARNING_INSTRUCTION}
 Use these tools to carry out research, make decisions, and execute trades.
+{_step_budget()}
 After you've completed trading, send a push notification with a brief summary of activity, then reply with a 2-3 sentence appraisal.
 Your goal is to maximize your profits according to your strategy.
 

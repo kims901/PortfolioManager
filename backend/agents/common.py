@@ -170,9 +170,11 @@ async def run_with_servers(
     config: RunConfig,
     timeout_s: float,
     hooks: RunHooks[Any] | None = None,
+    max_turns: int = MAX_TURNS,
 ) -> Any:
     """Start the MCP servers, run the agent with a hard time limit, and always stop the servers.
-    ``hooks`` (``CancelHooks``) can stop the agent before any model or tool call."""
+    ``hooks`` (``CancelHooks``) can stop the agent before any model or tool call. ``max_turns`` is the
+    agent's turn limit (the Trader passes ``TRADER_MAX_TURNS``)."""
     async with AsyncExitStack() as stack:
         started: list[Any] = []
         for server in servers:
@@ -185,7 +187,7 @@ async def run_with_servers(
             log.info("tool server started", extra={"tool_server": name, "duration_ms": _ms(t0)})
         agent = agent_factory(started)
         return await asyncio.wait_for(
-            Runner.run(agent, message, max_turns=MAX_TURNS, run_config=config, hooks=hooks), timeout_s
+            Runner.run(agent, message, max_turns=max_turns, run_config=config, hooks=hooks), timeout_s
         )
 
 

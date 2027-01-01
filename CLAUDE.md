@@ -47,7 +47,7 @@ cd frontend && npm run dev                      # site on :5173, proxies /api to
 - DynamoDB writes that change balances use transactions with a version check and an
   idempotency key (`Repository.execute_trade`). Reads never write.
 - MCP tools return structured Pydantic results, never text pretending to be a number.
-- The model's run settings: `MAX_TURNS = 20`, no automatic retries, timeouts in
+- The model's run settings: `MAX_TURNS = 20` (the Trader: `TRADER_MAX_TURNS = 30`), no automatic retries, timeouts in
   `backend/shared/config.py` sized so a full run fits Lambda's 15 minutes.
 - Logging: use `log` with `extra={...}` fields, never string-built secrets. Wrap a new step in
   `observability.span(...)` and call other Lambdas only through `shared/invoke.py`, so the
