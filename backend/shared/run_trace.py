@@ -60,6 +60,7 @@ class RunTraceRecorder:
         self.run_id = run_id
         self.limit = limit
         self.saved = 0
+        self._open: set[str] = set()  # spans this recorder saved at their start, waiting for ``end``
         self._warned = False
 
     def _room(self) -> bool:
@@ -75,9 +76,16 @@ class RunTraceRecorder:
         """A span that has started; ``end`` adds its end time."""
         if not self._room():
             return
-        self._put(span_id, parent_id=parent_id, kind=kind, name=name[:MAX_NAME_CHARS], started_at=now_iso(), **attrs)
+        if self._put(
+            span_id, parent_id=parent_id, kind=kind, name=name[:MAX_NAME_CHARS], started_at=now_iso(), **attrs
+        ):
+            self._open.add(span_id)
 
     def end(self, span_id: str, error: bool = False, **attrs: Any) -> None:
+        """Ends a span this recorder saved at its start; any other span (over the limit) is skipped."""
+        if span_id not in self._open:
+            return
+        self._open.discard(span_id)
         try:
             self.repo.end_trace_span(self.user_id, self.run_id, span_id, ended_at=now_iso(), error=error, **attrs)
         except Exception:  # noqa: BLE001 - a trace must never break a run
@@ -108,11 +116,13 @@ class RunTraceRecorder:
             **attrs,
         )
 
-    def _put(self, span_id: str, **fields: Any) -> None:
+    def _put(self, span_id: str, **fields: Any) -> bool:
         try:
             self.repo.put_trace_span(self.user_id, self.run_id, span_id, **fields)
+            return True
         except Exception:  # noqa: BLE001 - a trace must never break a run
             log.warning("could not save a trace span", exc_info=True)
+            return False
 
 
 def _tokens(data: Any) -> int | None:
@@ -129,8 +139,15 @@ class RunTraceProcessor(TracingProcessor):
     """Saves the Agents SDK's agent, model-call and tool-call spans into the run's trace.
 
     It writes through the recorder of the step that runs the agent (``observability.trace_to``),
-    so spans from a run without a recorder (tests, the strategy guard) are skipped.
+    so spans from a run without a recorder (tests, the strategy guard) are skipped. Spans of
+    other kinds (the SDK's task and turn spans, MCP tool listings) are not saved: their
+    children hang under the nearest saved span above them.
     """
+
+    SAVED = ("agent", "generation", "response", "function")
+
+    def __init__(self) -> None:
+        self._skipped: dict[str, str | None] = {}  # an open span that isn't saved -> its parent
 
     def on_trace_start(self, trace: Trace) -> None:
         pass
@@ -138,10 +155,14 @@ class RunTraceProcessor(TracingProcessor):
     def on_trace_end(self, trace: Trace) -> None:
         pass
 
-    @staticmethod
-    def _parent(span: Span[Any]) -> str | None:
-        if span.parent_id:
-            return str(span.parent_id)
+    def _parent(self, span: Span[Any]) -> str | None:
+        parent = str(span.parent_id) if span.parent_id else None
+        for _ in range(50):  # skip past spans that aren't saved
+            if parent is None or parent not in self._skipped:
+                break
+            parent = self._skipped[parent]
+        if parent:
+            return parent
         meta = span.trace_metadata or {}
         return str(meta["span_id"]) if meta.get("span_id") else None
 
@@ -149,7 +170,13 @@ class RunTraceProcessor(TracingProcessor):
         try:
             sink = current_trace_sink()
             data = span.span_data
-            if sink is None or getattr(data, "type", None) != "agent":
+            kind = getattr(data, "type", None)
+            if sink is None:
+                return
+            if kind not in self.SAVED:
+                self._skipped[str(span.span_id)] = str(span.parent_id) if span.parent_id else None
+                return
+            if kind != "agent":
                 return  # model and tool calls are saved whole when they end
             sink.start(str(span.span_id), self._parent(span), "agent", str(getattr(data, "name", None) or "Agent"))
         except Exception:  # noqa: BLE001,S110 - tracing must never break a run
@@ -163,7 +190,9 @@ class RunTraceProcessor(TracingProcessor):
             data = span.span_data
             kind = getattr(data, "type", None)
             error = bool(span.error)
-            if kind == "agent":
+            if kind not in self.SAVED:
+                self._skipped.pop(str(span.span_id), None)  # its children have all ended
+            elif kind == "agent":
                 sink.end(str(span.span_id), error=error)
             elif kind in ("generation", "response"):
                 model = str(getattr(data, "model", None) or getattr(getattr(data, "response", None), "model", "") or "")
