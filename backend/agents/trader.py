@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from agents import Agent, FunctionTool, ModelSettings, function_tool, get_current_span
+from agents import Agent, FunctionTool, MaxTurnsExceeded, ModelSettings, function_tool, get_current_span
 
 from backend.agents.cancel import CancelHooks, RunCancelled
 from backend.agents.common import (
@@ -33,6 +33,7 @@ from backend.shared.config import (
     MAX_FOLLOWUP_RESEARCH,
     MODEL_CALL_TIMEOUT_S,
     RESEARCHER_LAMBDA_TIMEOUT_S,
+    TRADER_MAX_TURNS,
     get_settings,
 )
 from backend.shared.db import Repository
@@ -68,7 +69,8 @@ class FollowUpResearch:
             if self.count >= MAX_FOLLOWUP_RESEARCH:
                 log.info("follow-up research refused: limit reached", extra={"followups": self.count})
                 return (
-                    f"Research limit reached ({MAX_FOLLOWUP_RESEARCH} follow-ups per run). Decide with what you have."
+                    f"Research limit reached ({MAX_FOLLOWUP_RESEARCH} follow-ups per run). Do not call the "
+                    "Researcher again; decide with what you have."
                 )
             left = round(self.req.deadline_epoch - time.time())
             if left < RESEARCHER_LAMBDA_TIMEOUT_S + 60:
@@ -176,10 +178,11 @@ async def _run_trader(
             run_config(f"{req.mode}-run", req.user_id, req.run_id),
             budget,
             CancelHooks(repo, req.user_id, req.run_id),
+            max_turns=TRADER_MAX_TURNS,
         )
         tokens = total_tokens(result)
         appraisal = str(result.final_output or "").strip()[:1500]
-        trades = sum(1 for t in repo.list_trades(req.user_id, limit=50) if t.get("run_id") == req.run_id)
+        trades = _trades_in_run(repo, req)
         return TraderResponse(
             ok=True,
             appraisal=appraisal,
@@ -188,6 +191,25 @@ async def _run_trader(
             duration_s=round(time.monotonic() - started, 1),
             tokens=tokens,
         )
+    except MaxTurnsExceeded as e:
+        # The trades it made are saved. With at least one, the run did its work and only the
+        # push and the appraisal are missing, so it counts as done; with none, it failed.
+        tokens = total_tokens(e.run_data) if e.run_data is not None else 0
+        trades = _trades_in_run(repo, req)
+        log.warning("trader stopped at its turn limit", extra={"max_turns": TRADER_MAX_TURNS, "trades": trades})
+        if trades:
+            return TraderResponse(
+                ok=True,
+                appraisal=(
+                    f"The Trader reached its limit of {TRADER_MAX_TURNS} steps after {trades} "
+                    f"trade{'s' if trades != 1 else ''}, before it wrote its appraisal."
+                ),
+                trades=trades,
+                followups=followups.count,
+                duration_s=round(time.monotonic() - started, 1),
+                tokens=tokens,
+            )
+        error_type, error = "max_turns", f"Max turns ({TRADER_MAX_TURNS}) exceeded before any trade"
     except RunCancelled:
         error_type, error = "cancelled", "the run was cancelled"
         log.info("trader stopped: the run was cancelled")
@@ -201,10 +223,19 @@ async def _run_trader(
         ok=False,
         error=error,
         error_type=error_type,
+        trades=_trades_in_run(repo, req),  # trades made before the failure are saved, so count them
         followups=followups.count,
         duration_s=round(time.monotonic() - started, 1),
         tokens=tokens,
     )
+
+
+def _trades_in_run(repo: Repository, req: TraderRequest) -> int:
+    """How many trades this run saved (at most MAX_TRADES_PER_RUN, so the newest 50 cover them)."""
+    try:
+        return sum(1 for t in repo.list_trades(req.user_id, limit=50) if t.get("run_id") == req.run_id)
+    except Exception:  # noqa: BLE001 - a count for the run record, never a reason to fail
+        return 0
 
 
 def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
