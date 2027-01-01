@@ -20,19 +20,6 @@ flowchart TD
   T --> DDB[("DynamoDB, 7 tables<br/>each trade is one guarded transaction")]
 ```
 
-API Lambda (FastAPI) · Run now: POST /api/runs\
-EventBridge Scheduler · One schedule per user\
-async invoke\
-user\_id and trigger only\
-planner.py · Checks market hours, the run lock, the daily cap and premium status · One small model call picks the research focus\
-1\. initial research\
-2\. brief, then trade\
-researcher.py · Returns a ResearchBrief with sources · MCP: fetch, tavily\_search, memory\
-trader.py · Trades or holds, writes the appraisal · MCP: accounts, market data, push\
-at most 1 follow-up\
-S3 memory bucket · One SQLite file per user, locked per call\
-DynamoDB (7 tables) · Each trade is one guarded transaction
-
 The API only starts a run; the planner owns it from there and always records a final status. The trader is the only part that can change an account, and it does so through the accounts MCP server, which uses code-set user IDs and DynamoDB transactions.
 
 ### The five files worth reading first
@@ -220,6 +207,20 @@ Activity lines: `run_config` puts the agent's name in the trace metadata (from t
 
 **`backend/agents/local_cycle.py`**: runs two full mocked runs (a trade, then a rebalance) on your machine with `uv run python -m backend.agents.local_cycle`. The planner, researcher and trader code, the real MCP servers as subprocesses, the DynamoDB transactions, the memory flow and the tracer are all real; DynamoDB and S3 (a local moto server), the models (scripted answers), web search and prices are mocked. It needs no keys and no network.
 
+### How an agent makes a tool call
+
+No agent calls a tool by itself. The OpenAI Agents SDK runs a loop: the model asks for a tool by name, the SDK runs it, and the result goes back to the model on its next turn. Only the model call goes to Bedrock.
+
+1. **Each agent gets its tools.** The planner has none: `decide_focus` makes one call that must return a `ResearchFocus` (`max_turns=2`). The researcher gets the fetch, Tavily and memory servers from `researcher_servers()`. The trader gets the accounts, push and market (or Massive) servers from `trader_servers()`, plus one plain Python tool, `Researcher`, made with `@function_tool` in `trader.py`.
+2. **The servers start.** `run_with_servers()` in `common.py` starts each MCP server as a child process and opens an MCP session with it over stdin and stdout. If one doesn't start, the run fails with `tool_server_error` before any model call. The servers are always stopped when the run ends.
+3. **The loop starts.** `Runner.run(agent, message, max_turns=MAX_TURNS)` drives the agent, 20 turns at most, inside an `asyncio.wait_for` time limit. On the first turn the SDK asks each server for its tools (`tools/list`, cached after that) and turns each one into a name, a description and a JSON schema.
+4. **The model call.** `BedrockConverseModel.get_response()` in `shared/bedrock.py` gets the conversation and the tools. `build_request()` turns the conversation into Converse messages and each tool into a `toolSpec` with its JSON schema, then one `client.converse(...)` call goes out with no automatic retries. `message_from()` turns each `toolUse` block in the reply into an ordinary tool call with an ID, a name and JSON arguments.
+5. **The tool runs.** The SDK finds each requested tool by name. For an MCP tool it sends a `tools/call` request over stdio to that server's process, which runs the Python or Node function and returns the result; the accounts server returns structured results (`use_structured_content=True`). The `Researcher` tool runs as a Python function inside the trader Lambda and invokes the researcher Lambda.
+6. **The result goes back.** The SDK adds the result to the conversation. On the next turn, `build_request()` sends it to Bedrock as a `toolResult` block with the same ID, so the model can match it to its request.
+7. **The loop ends.** When the model answers without a tool call, the run is over. For the planner and researcher that answer must be JSON: Nova models can't use Bedrock's JSON mode, so `bedrock.py` puts the JSON schema in the system prompt, checks the reply against it, and asks once more with the error if it doesn't match. The trader's answer is plain text, its appraisal. More than 20 turns fails with `max_turns`, and `CancelHooks` checks for a cancelled run before every model and tool call.
+
+One thing to know: the researcher and trader set `parallel_tool_calls=False`, but `build_request()` doesn't send that setting to Bedrock. A model can still ask for several tools in one reply, and the SDK runs them all before the next turn. The `Researcher` tool is safe either way, because `FollowUpResearch` runs its calls one at a time.
+
 ## 5. The MCP servers (`backend/mcp_servers/`)
 
 The agents act on the world only through these tool servers. Each runs as a subprocess of the researcher or trader Lambda for one call and talks over stdio (see `mcp_config.py` in section 4). The model never sees or chooses a user ID: the trader’s servers read it from `PM_USER_ID`, which code sets.
@@ -236,6 +237,23 @@ The agents act on the world only through these tool servers. Each runs as a subp
 **`backend/mcp_servers/accounts_server.py`**: the trader’s account tools. Quantities are typed as whole numbers from 1 to 1,000,000 so the model gets a schema error before anything runs, and each tool’s docstring is the description the model reads. It delegates to `AccountsService`.
 
 **`backend/mcp_servers/accounts_service.py`**: the trading rules in plain code. `trade` checks the quantity is a positive whole number, normalizes the symbol, requires a rationale (cut to 1,000 characters), gets a real price (or rejects with “no real price”), and calls `Repository.execute_trade`. It turns every outcome into a `TradeResult`: `executed` (with price, total, cash and shares after), `duplicate` (the same trade already ran in this run, so nothing new happened), or `rejected` with the reason, never an exception. After a trade it writes an activity-log row and a chart point. `change_strategy` needs a non-empty strategy under 4,000 characters and a reason, then saves a new version with the portfolio value at that moment. Keeping this logic out of the server file means the tests can call it directly. The user can also rewrite the strategy with `PUT /api/strategy`: the API saves it through the same `Repository.change_strategy` with `source="user_edit"` and the reason "Edited by the user" (plus their note), refuses it while a run is going, and the trader follows the new version from its next run. Before saving, `shared/strategy_guard.py` checks the text: plain code rejects anything under 20 characters or containing a web address, then one Amazon Nova 2 Lite call (temperature 0, the text passed as data inside tags) classifies it as `ok`, `not_a_strategy`, `instructions_to_agents` (prompt injection or directions to the tools), `illegal_trading` (market manipulation, insider trading) or `abusive`. A rejection is a 422 with a fixed message per category, never the model's own words; the log line has the category and duration, not the text. If the model can't be reached or its answer can't be read, the API returns 503 and saves nothing (fail closed). The API role may call only that model (`StrategyGuardModel` in `infra/backend.yaml`).
+
+### The accounts server, tool by tool
+
+Only the trader starts it, with `PM_USER_ID` and `PM_RUN_ID` set by code, so every tool works on that one user's account and no tool takes a user argument.
+
+1. **`get_balance()`**: reads the user's row in the accounts table and returns the cash as text, like "9812.40". It writes nothing.
+2. **`get_holdings()`**: reads the same row and returns the shares held per symbol, like `{"AAPL": 5}`, without prices.
+3. **`buy_shares(symbol, quantity, rationale)`** and **`sell_shares(...)`**: both go through `AccountsService.trade`:
+   - **Checks:** a whole number of shares from 1 to 1,000,000, a valid symbol, and a rationale (cut to 1,000 characters). A failed check returns `ok=false` with status `rejected` and a message the model can read.
+   - **Price:** from `PriceService` (the simulator, or Massive when its key is set). No price means the trade is rejected.
+   - **Spread:** `Repository.execute_trade` applies the 0.2% spread: a buy costs 1.002 × the price and a sell pays 0.998 × the price. A buy needs enough cash and a sell needs enough shares; a sell also records the realized profit against the average cost.
+   - **One DynamoDB transaction** with four writes: the account's balance and holdings (guarded by a version number), an idempotency key for this exact trade in the limits table (it expires after 7 days), the run's trade counter in the limits table (10 at most), and the trade with its rationale in the trades table.
+   - **Outcomes:** if another write changed the account first, it reads it again and retries, up to 5 times. The same trade repeated in one run returns `duplicate` and does nothing new. An 11th trade in a run is rejected.
+   - **Afterwards:** an activity-log line ("Bought 5 AAPL @ $…") and a point on the value chart, then a result with the price, total, cash left and shares held.
+4. **`change_strategy(strategy, reason)`**: both are required, the strategy can be up to 4,000 characters and the reason is cut to 500. One transaction saves the new strategy on the account, raises its version number, and adds a row to the strategies table with the reason, the run ID, the portfolio value and `source="trader"`. It logs the change and returns the new version number.
+
+It also offers two read-only resources, `accounts://account` (cash, holdings with prices and profit, total value, and any symbols without a price) and `accounts://strategy`. No agent code reads them; they came over from the reference app.
 
 **`backend/mcp_servers/market_server.py`**: one tool, `lookup_share_price`, backed by `PriceService`. It’s only started when there’s no Massive key; with a key the trader gets Massive’s own MCP server instead, installed in the agents image from a pinned commit.
 
