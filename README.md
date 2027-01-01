@@ -163,11 +163,11 @@ weekdays (about 21 runs a month); hourly runs during market hours are about 150.
 
 | Item | Estimate |
 |---|---|
-| CloudFront and AWS WAF, on CloudFront's free flat-rate plan (`USE_CLOUDFRONT_FREE_PLAN`) | $0 (about $7 without the plan) |
+| CloudFront and AWS WAF (`USE_CLOUDFRONT_FREE_PLAN` is false while the AWS account is on the Free plan) | about $7 now; $0 on CloudFront's free flat-rate plan after upgrading to the Paid plan |
 | API keys in Parameter Store (standard SecureString parameters) | $0 |
 | Lambda, API Gateway, DynamoDB, S3, Scheduler, SQS | $0 to $5 (mostly within free tiers) |
 | ECR image storage (last 5 images), CloudWatch logs and alarms | $1 to $3 |
-| **AWS total** | **about $1 to $8** |
+| **AWS total** | **about $8 to $15** (about $1 to $8 on the flat-rate plan) |
 | Bedrock, OpenAI gpt-oss-120b (at most 20 agent turns and 1 follow-up research per run) | roughly $0.02 to $0.04 per run: under $1 a month once a day, about $3 to $6 hourly in market hours |
 | Tavily | free tier (1,000 credits a month) covers daily runs; paid plans otherwise |
 
