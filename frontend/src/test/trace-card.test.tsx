@@ -69,7 +69,7 @@ describe("Trace card", () => {
     expect(await screen.findByText("Planner run")).toBeInTheDocument();
     const urls = fetchMock.mock.calls.map(([u]) => String(u));
     expect(urls).toContain(`/api/runs/${TRACE.run_id}/trace`); // the skipped run is not the default
-    expect(screen.getAllByText("1m 40s")).toHaveLength(2); // the whole trace and the run row
+    expect(screen.getAllByText("100.0 s")).toHaveLength(2); // the whole trace and the run row (under 2 minutes)
     expect(screen.getByText("Lambda calls").closest(".trace-tile")).toHaveTextContent("2Lambda calls");
     expect(screen.getByText("LLM calls").closest(".trace-tile")).toHaveTextContent("gpt-oss-120b");
     expect(screen.getByText("1 span failed")).toBeInTheDocument();
