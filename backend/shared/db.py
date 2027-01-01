@@ -22,6 +22,7 @@ from backend.shared.config import (
     LOG_TTL_DAYS,
     MAX_TRADES_PER_RUN,
     SPREAD,
+    TRACE_TTL_DAYS,
     Settings,
     get_settings,
     starting_balance,
@@ -83,6 +84,7 @@ class Repository:
         self.strategies = self.ddb.Table(s.strategies_table)
         self.runs = self.ddb.Table(s.runs_table)
         self.logs = self.ddb.Table(s.logs_table)
+        self.traces = self.ddb.Table(s.traces_table)
         self.limits = self.ddb.Table(s.limits_table)
         self.client = self.ddb.meta.client
 
@@ -518,6 +520,47 @@ class Repository:
         resp = self.logs.query(KeyConditionExpression=Key("user_id").eq(user_id), ScanIndexForward=False, Limit=last_n)
         return list(reversed(resp.get("Items", [])))
 
+    # ------------------------------------------------------------------ run traces
+
+    def put_trace_span(self, user_id: str, run_id: str, span_id: str, **fields: Any) -> None:
+        """One span of a run's trace (the dashboard's Trace card): a step, an agent, a model call or a
+        tool call, by name only. Its sort key is ``<run_id>#<span_id>``, so one query reads a run."""
+        item: dict[str, Any] = {
+            "user_id": user_id,
+            "sk": f"{run_id}#{span_id}",
+            "run_id": run_id,
+            "span_id": span_id,
+            "ttl": int(time.time()) + TRACE_TTL_DAYS * 86400,
+        }
+        item.update({k: ddb_safe(v) for k, v in fields.items() if v is not None})
+        self.traces.put_item(Item=item)
+
+    def end_trace_span(self, user_id: str, run_id: str, span_id: str, **fields: Any) -> None:
+        """Adds the end time and results (error, tokens, server) to a span saved when it started."""
+        values = {k: ddb_safe(v) for k, v in fields.items() if v is not None}
+        values["ttl"] = int(time.time()) + TRACE_TTL_DAYS * 86400  # also when the start was never saved
+        names = {f"#f{i}": k for i, k in enumerate(values)}
+        self.traces.update_item(
+            Key={"user_id": user_id, "sk": f"{run_id}#{span_id}"},
+            UpdateExpression="SET " + ", ".join(f"{n} = :v{i}" for i, n in enumerate(names)),
+            ExpressionAttributeNames=names,
+            ExpressionAttributeValues={f":v{i}": v for i, v in enumerate(values.values())},
+        )
+
+    def read_trace(self, user_id: str, run_id: str, limit: int = 1000) -> list[dict[str, Any]]:
+        """The saved spans of one of the user's runs, in no particular order."""
+        rows: list[dict[str, Any]] = []
+        kwargs: dict[str, Any] = {
+            "KeyConditionExpression": Key("user_id").eq(user_id) & Key("sk").begins_with(f"{run_id}#")
+        }
+        while len(rows) < limit:
+            resp = self.traces.query(**kwargs)
+            rows.extend(resp.get("Items", []))
+            if "LastEvaluatedKey" not in resp:
+                break
+            kwargs["ExclusiveStartKey"] = resp["LastEvaluatedKey"]
+        return rows[:limit]
+
     # ------------------------------------------------------------------ reset and delete
 
     def _query_all(self, table: Any, user_id: str, forward: bool = True) -> list[dict[str, Any]]:
@@ -550,6 +593,7 @@ class Repository:
             (self.strategies, "version"),
             (self.runs, "run_id"),
             (self.logs, "sk"),
+            (self.traces, "sk"),
         ):
             self._delete_partition(table, user_id, sk)
         self.accounts.update_item(
@@ -581,6 +625,7 @@ class Repository:
             (self.strategies, "version"),
             (self.runs, "run_id"),
             (self.logs, "sk"),
+            (self.traces, "sk"),
             (self.limits, "key"),
         ):
             self._delete_partition(table, user_id, sk)

@@ -31,7 +31,8 @@ from backend.shared.config import MODEL_CALL_TIMEOUT_S, RESEARCHER_AGENT_TIMEOUT
 from backend.shared.db import Repository
 from backend.shared.memory_store import MemoryStore
 from backend.shared.models import ResearchBrief, ResearchRequest, ResearchResponse
-from backend.shared.observability import log_context, setup_logging, span, user_ref
+from backend.shared.observability import log_context, setup_logging, span, trace_to, user_ref
+from backend.shared.run_trace import RunTraceRecorder
 
 log = setup_logging()
 
@@ -47,7 +48,14 @@ async def research(
 ) -> ResearchResponse:
     with (
         log_context(run_id=req.run_id, user=user_ref(req.user_id), component="researcher", purpose=req.purpose),
-        span("research", parent_span_id=req.parent_span_id, model=req.model) as step,
+        trace_to(RunTraceRecorder(repo, req.user_id, req.run_id)),
+        span(
+            "research",
+            parent_span_id=req.parent_span_id,
+            model=req.model,
+            trace_kind="step",
+            trace_name="Initial research" if req.purpose == "initial" else "Follow-up research",
+        ) as step,
     ):
         resp = await _research(req, repo, memory, server_factory, timeout_s)
         step.update(tokens=resp.tokens, outcome="ok" if resp.ok else "failed", error_type=resp.error_type)

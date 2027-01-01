@@ -41,6 +41,7 @@ from backend.shared.config import MAX_TURNS
 from backend.shared.db import Repository
 from backend.shared.llm import get_model
 from backend.shared.observability import ActivityLogTracer, StructuredLogTracer, current_span_id, log, redact
+from backend.shared.run_trace import RunTraceProcessor
 from backend.shared.secrets import get_secret
 
 # role -> factory(model_name) -> Model. Set only by tests and the local mock cycle.
@@ -60,8 +61,9 @@ def resolve_model(role: str, model_name: str) -> Any:
 
 
 def setup_tracing(repo: Repository) -> None:
-    """Our two trace processors always run (activity log in DynamoDB, JSON logs). Traces also go
-    to the OpenAI Traces page only when an OPENAI_API_KEY is set; models never need that key."""
+    """Our three trace processors always run (activity log in DynamoDB, JSON logs, the run's trace
+    for the dashboard's Trace card). Traces also go to the OpenAI Traces page only when an
+    OPENAI_API_KEY is set; models never need that key."""
     global _tracing_ready
     if _tracing_ready:
         return
@@ -70,9 +72,10 @@ def setup_tracing(repo: Repository) -> None:
         set_tracing_export_api_key(key)
         add_trace_processor(ActivityLogTracer(repo))
         add_trace_processor(StructuredLogTracer())
+        add_trace_processor(RunTraceProcessor())
     else:
         # Replace the SDK's default exporter, which would only warn about a missing key.
-        set_trace_processors([ActivityLogTracer(repo), StructuredLogTracer()])
+        set_trace_processors([ActivityLogTracer(repo), StructuredLogTracer(), RunTraceProcessor()])
     _tracing_ready = True
 
 

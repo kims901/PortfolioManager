@@ -77,6 +77,10 @@ MAX_QUANTITY = 1_000_000
 MIN_SCHEDULE_MINUTES = 15
 DEFAULT_TIMEZONE = "America/New_York"
 LOG_TTL_DAYS = 14
+# Run traces (the dashboard's Trace card) are kept this long, then DynamoDB removes them.
+TRACE_TTL_DAYS = 30
+# At most this many trace spans are saved by one Lambda for one run (a run normally has 30 to 80).
+MAX_TRACE_SPANS = 300
 
 # Time budget for one run. Lambda stops at 900 s; everything below fits inside it,
 # leaving the Planner time to save a final status even when a step times out.
@@ -140,6 +144,7 @@ class Settings:
     strategies_table: str = "pm-strategies"
     runs_table: str = "pm-runs"
     logs_table: str = "pm-logs"
+    traces_table: str = "pm-traces"
     limits_table: str = "pm-limits"
     memory_bucket: str = "pm-memory"
     secrets_path: str = ""  # Parameter Store path of the API keys, e.g. /portfolio-manager/secrets
@@ -221,6 +226,7 @@ def get_settings() -> Settings:
         strategies_table=os.getenv("STRATEGIES_TABLE", "pm-strategies"),
         runs_table=os.getenv("RUNS_TABLE", "pm-runs"),
         logs_table=os.getenv("LOGS_TABLE", "pm-logs"),
+        traces_table=os.getenv("TRACES_TABLE", "pm-traces"),
         limits_table=os.getenv("LIMITS_TABLE", "pm-limits"),
         memory_bucket=os.getenv("MEMORY_BUCKET", "pm-memory"),
         secrets_path=os.getenv("SECRETS_PATH", "").rstrip("/"),

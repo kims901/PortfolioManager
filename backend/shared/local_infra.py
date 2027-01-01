@@ -17,6 +17,7 @@ TABLE_KEYS: dict[str, tuple[str, str | None, str]] = {
     "strategies_table": ("user_id", "version", "N"),
     "runs_table": ("user_id", "run_id", "S"),
     "logs_table": ("user_id", "sk", "S"),
+    "traces_table": ("user_id", "sk", "S"),
     "limits_table": ("user_id", "key", "S"),
 }
 

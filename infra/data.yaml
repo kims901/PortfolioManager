@@ -137,6 +137,33 @@ Resources:
         AttributeName: ttl
         Enabled: true
 
+  TracesTable:
+    # One item per span of a run's trace (the dashboard's Trace card): names, times, token counts
+    # and errors only. Kept apart from the activity log; DynamoDB removes items after TRACE_TTL_DAYS.
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      DeletionProtectionEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
   LimitsTable:
     Type: AWS::DynamoDB::Table
     DeletionPolicy: Retain
@@ -257,6 +284,14 @@ Outputs:
     Value: !GetAtt LogsTable.Arn
     Export:
       Name: !Sub "${AWS::StackName}-LogsTableArn"
+  TracesTableName:
+    Value: !Ref TracesTable
+    Export:
+      Name: !Sub "${AWS::StackName}-TracesTableName"
+  TracesTableArn:
+    Value: !GetAtt TracesTable.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-TracesTableArn"
   LimitsTableName:
     Value: !Ref LimitsTable
     Export:

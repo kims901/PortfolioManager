@@ -9,6 +9,7 @@ import { Heatmap } from "../components/Heatmap";
 import { Icon } from "../components/Icons";
 import { PortfolioChart } from "../components/PortfolioChart";
 import { RunOverlay } from "../components/RunOverlay";
+import { TraceCard } from "../components/TraceCard";
 import { TradesList } from "../components/TradesList";
 import { money, pct, signedMoney, trend } from "../format";
 import { useActivity, useClearActivity, usePortfolio, useRunNow, useTrades } from "../hooks";
@@ -349,6 +350,8 @@ export function Home() {
           <ActivityLog rows={activity.data?.logs ?? []} />
         </section>
       </div>
+
+      <TraceCard />
     </div>
   );
 }

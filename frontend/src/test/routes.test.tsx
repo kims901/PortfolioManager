@@ -34,6 +34,7 @@ function mockApi(onboarded = true) {
     if (url.startsWith("/api/portfolio")) return jsonResponse(portfolio);
     if (url.startsWith("/api/trades")) return jsonResponse(trades);
     if (url.startsWith("/api/activity")) return jsonResponse({ logs: [], active_run: null });
+    if (url.startsWith("/api/runs?")) return jsonResponse([]); // the Trace card's run picker
     return jsonResponse({}, 404);
   });
   vi.stubGlobal("fetch", fetchMock);

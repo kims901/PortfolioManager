@@ -39,7 +39,7 @@ After those, `src/pages/Home.tsx` shows how a page uses the hooks and components
 | `frontend/` (top level) | Build and tool config: `package.json`, `vite.config.ts`, `tsconfig.json`, `eslint.config.js`, `index.html`, `.env.example` |
 | `src/` | Entry point, routes, API client, data hooks, formatting and theme helpers, global CSS |
 | `src/pages/` | One file per screen: public pages, style picker, dashboard, strategy, schedule, settings |
-| `src/components/` | Shared pieces: route guards, app shell, footer, icons, chart, heatmap, trades list, activity log, model dropdown options |
+| `src/components/` | Shared pieces: route guards, app shell, footer, icons, chart, heatmap, trades list, activity log, the Trace card, model dropdown options |
 | `src/assets/` | Three SVG illustrations for the public pages and dashboard header |
 | `src/test/` | Vitest and Testing Library tests, with a shared render helper |
 | `public/` | `favicon.svg`, copied as is into the build |
@@ -106,11 +106,13 @@ This is a client-side guard for a good experience only. The real protection is t
 | `useRun` | `GET /api/runs/{id}` | Polls every 15 s until the run ends, then refreshes the dashboard data (for the Run now overlay) |
 | `useRunEvents` | `GET /api/runs/{id}/events` | Polls every 15 s with the run while it works, for the agent activity feeds |
 | `useCancelRun` | `POST /api/runs/{id}/cancel` | Puts the cancelled run in the cache and invalidates activity, runs, portfolio and trades |
+| `useRecentRuns` | `GET /api/runs?limit=10` | Never polled; refreshed when a run starts or ends. The Trace card's run picker |
+| `useRunTrace` | `GET /api/runs/{id}/trace` | Once per picked run, again when a run ends (and on the card's Refresh button). Never polled |
 | `useSaveSchedule`, `useDeleteSchedule` | `PUT` and `DELETE /api/schedule` | Invalidates schedule |
 
 The polling design is worth noticing: the app is quiet when nothing is running, and switches to 3-second polling of activity the moment the backend reports an `active_run`, then stops when the run ends. That keeps API Gateway and Lambda costs low. `useRuns` calls `useActivity` inside itself to know whether to poll; both share the `activity` cache key, so it doesn’t double the requests. To change the cadence, edit `PORTFOLIO_REFRESH_MS` and `ACTIVITY_POLL_MS` at the top.
 
-**`src/format.ts`**: small display helpers: `money` (USD with a chosen number of decimals, “n/a” for null), `signedMoney` (+$250 or -$250), `pct` (+2.50%), `trend` (“up” or “down”, used as a CSS hook), and `localTime` and `clockTime` (ISO timestamps shown in the browser’s own time zone).
+**`src/format.ts`**: small display helpers: `money` (USD with a chosen number of decimals, “n/a” for null), `signedMoney` (+$250 or -$250), `pct` (+2.50%), `trend` (“up” or “down”, used as a CSS hook), `duration` (a span's length: 850 ms, 12.4 s, 3m 28s), and `localTime` and `clockTime` (ISO timestamps shown in the browser’s own time zone).
 
 **`src/theme.ts`**: light and dark mode. Dark is the default until the user picks one. `applyTheme` sets `data-theme` on `<html>` and fires a `themechange` window event; `toggleTheme` flips it and saves the choice in `localStorage` under `portfolio-manager-theme`. The CSS reacts to the attribute, and the chart listens for the event to redraw with the new colors.
 
@@ -129,6 +131,7 @@ Each page follows the same pattern: call one or more hooks, show `Loading` while
 - Four stat tiles: cash, invested (summed from holdings), number of positions, and the trader and researcher models.
 - `PortfolioChart` (value over time) beside `Allocation`, a horizontal stacked bar plus legend computed here from holdings and cash.
 - `Heatmap` and `HoldingsTable` (shares, average cost, price, value, unrealized P/L, weight; some columns hide on small screens).
+- `TraceCard` at the bottom (see below).
 - The current strategy text and latest appraisal, then `TradesList` and `ActivityLog`. The Activity panel's header has a **Clear activity** link (`ClearActivity`, `useClearActivity`): it asks "Delete all activity? This can't be undone." and only then calls `DELETE /api/activity`, which removes the activity log and nothing else.
 
 All numbers come straight from the backend; the page only sorts, sums and formats. `STARTING_CASH` is hard-coded here and repeated in the copy on Public and StylePicker, so change all three if the starting amount ever changes.
@@ -165,6 +168,8 @@ All numbers come straight from the backend; the page only sorts, sums and format
 
 **`src/components/TradesList.tsx`**: recent trades, newest first, each with a BUY or SELL pill, quantity, symbol and price, realized P/L on sells, a short date, and the trader’s written rationale underneath.
 
+**`src/components/TraceCard.tsx`**: the dashboard's Trace card, modeled on the trace view of the CrewAI engineering team project. A run picker (`useRecentRuns`, the latest run that reached the agents by default), then `TraceView` for `useRunTrace`'s answer: the run ID and total time over a full-width bar, four tiles (agents, Lambda calls, LLM calls with the model names, tool calls with the tool names), Expand all and Collapse all, the total tokens and any failed spans, and the span tree. Each row has a kind badge (Run, Lambda, Step, Agent, LLM, Tool), the name (and an MCP tool's server), its duration, and a bar placed on the run's timeline from `start_ms` and `duration_ms`; the row's tooltip holds the model ID and tokens. Each agent's model and tool calls start folded once a run is over. Colors are the `--trace-*` variables, set for both themes in `styles.css`. It never polls: while a run works it shows the spans saved so far and a Refresh button, and the run's end refetches it.
+
 **`src/components/ActivityLog.tsx`**: the run log. Each row shows a time, a type label and the message; the type sets `data-type`, which `styles.css` maps to a color per event type. After each update it scrolls to the bottom, and `role="log"` with `aria-live` lets screen readers announce new lines.
 
 ### 6. Styles and assets
@@ -182,6 +187,8 @@ The tests run in Vitest with jsdom (a simulated browser), using Testing Library 
 **`src/test/utils.tsx`**: `renderWithProviders` renders a component inside a fresh `QueryClient` (with retries off, so failures show at once) and a `MemoryRouter` set to a given path. `jsonResponse` builds a fake `fetch` response.
 
 **`src/test/routes.test.tsx`**: mocks `@clerk/react` with a fake `useAuth` whose `isSignedIn` each test flips, and replaces the global `fetch` with a function that answers each `/api/...` path with canned data. It checks the four guard paths (signed out to `/login`, landing for signed-out users, signed in from `/login` to `/home`, a new user sees the style picker) and that the dashboard shows the value, P/L, model, strategy, appraisal, trade rationale and heatmap, and that every request carried `Authorization: Bearer token-123`.
+
+**`src/test/trace-card.test.tsx`**: the Trace card shows the latest run that reached the agents (not a skipped one) with its counts, tokens and failed spans; agents' calls start folded and Expand all and Collapse all work; the trace is fetched only when a run is picked or Refresh is pressed, never on a timer; an empty trace is explained; and `duration` formats like the other trace views.
 
 **`src/test/schedule.test.tsx`**: tests `ScheduleForm` on its own: the default save (once a day at 9:45 on weekdays, New York time), the fallback to the first preset, rejecting a 10-minute interval, saving a paused advanced cron, and `validateSchedule` catching a cron with the wrong number of fields or without a `?`.
 

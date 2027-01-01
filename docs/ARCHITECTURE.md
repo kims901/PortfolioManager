@@ -150,13 +150,24 @@ short hash (`user`), and prompts and model output are never logged.
   `fields time, component, message, duration_ms, outcome, error_type | filter run_id = "r-..." | sort time`.
 - **Spans.** Each step (`run`, `choose focus`, `agent call`, `research`, `trade`,
   `follow-up research`) logs a `started` and a `finished` or `failed` line with its own
-  `span_id`, its caller's `parent_span_id`, `duration_ms` and `outcome`. The caller's span ID
-  travels inside the Lambda payload, so the researcher's lines point back to the planner or
-  trader step that asked for the research.
+  `span_id`, its caller's `parent_span_id`, `duration_ms` and `outcome`. An agent call puts its
+  own span ID inside the Lambda payload, so the researcher's lines point back to the call
+  that asked for the research.
 - **Agent internals.** A trace processor writes one line per finished agent turn, model call
   (with tokens), tool call and MCP tool listing, with its duration and any error. The same
   events still go to the user's activity log, and, when an `OPENAI_API_KEY` is set, to the
   OpenAI Traces page, where all traces of one run share the run ID as their group.
+- **Run traces (the dashboard's Trace card).** The same spans are also saved per run in the
+  traces table (`backend/shared/run_trace.py`), one item per span with sort key
+  `<run_id>#<span_id>`: the run, each agent Lambda call, each step, each agent, each Bedrock model
+  call (model ID and tokens) and each tool call (tool name and, for an MCP tool, its server).
+  Names, times, token counts and failures only, never prompts, tool arguments or model output.
+  Each Lambda saves its own part through a `RunTraceRecorder` (set with `trace_to`), the Agents
+  SDK spans go through `RunTraceProcessor`, and the parent IDs join the parts into one tree. At
+  most 300 spans per Lambda per run are saved, and items expire after 30 days
+  (`TRACE_TTL_DAYS`). `GET /api/runs/{id}/trace` returns the signed-in user's own run as a tree
+  with offsets, durations and counts; the card fetches it when a run is picked and when a run
+  ends, so it adds no polling. A failed trace write is logged and never stops a run.
 - **API requests.** Each request gets API Gateway's request ID (returned as `X-Request-ID`) and
   one access line with route, status, duration and user hash. An unexpected error is logged with
   its traceback and answered with a plain 500 that names the request ID.

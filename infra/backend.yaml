@@ -130,6 +130,7 @@ Resources:
                   - Fn::ImportValue: !Sub "${DataStackName}-StrategiesTableArn"
                   - Fn::ImportValue: !Sub "${DataStackName}-RunsTableArn"
                   - Fn::ImportValue: !Sub "${DataStackName}-LogsTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-TracesTableArn"
                   - Fn::ImportValue: !Sub "${DataStackName}-LimitsTableArn"
               - Effect: Allow
                 Sid: StrategyGuardModel
@@ -219,6 +220,7 @@ Resources:
                   - Fn::ImportValue: !Sub "${DataStackName}-StrategiesTableArn"
                   - Fn::ImportValue: !Sub "${DataStackName}-RunsTableArn"
                   - Fn::ImportValue: !Sub "${DataStackName}-LogsTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-TracesTableArn"
                   - Fn::ImportValue: !Sub "${DataStackName}-LimitsTableArn"
               - Effect: Allow
                 Action: lambda:InvokeFunction
@@ -285,6 +287,7 @@ Resources:
                 Resource:
                   - Fn::ImportValue: !Sub "${DataStackName}-LimitsTableArn"
                   - Fn::ImportValue: !Sub "${DataStackName}-LogsTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-TracesTableArn"
               - Effect: Allow
                 Action:
                   - s3:GetObject
@@ -355,6 +358,7 @@ Resources:
                   - Fn::ImportValue: !Sub "${DataStackName}-HistoryTableArn"
                   - Fn::ImportValue: !Sub "${DataStackName}-StrategiesTableArn"
                   - Fn::ImportValue: !Sub "${DataStackName}-LogsTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-TracesTableArn"
                   - Fn::ImportValue: !Sub "${DataStackName}-LimitsTableArn"
               - Effect: Allow
                 Action: lambda:InvokeFunction
@@ -424,6 +428,7 @@ Resources:
                   - Fn::ImportValue: !Sub "${DataStackName}-StrategiesTableArn"
                   - Fn::ImportValue: !Sub "${DataStackName}-RunsTableArn"
                   - Fn::ImportValue: !Sub "${DataStackName}-LogsTableArn"
+                  - Fn::ImportValue: !Sub "${DataStackName}-TracesTableArn"
                   - Fn::ImportValue: !Sub "${DataStackName}-LimitsTableArn"
               - Effect: Allow
                 Action:
@@ -491,6 +496,7 @@ Resources:
           STRATEGIES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-StrategiesTableName"}
           RUNS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-RunsTableName"}
           LOGS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-LogsTableName"}
+          TRACES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-TracesTableName"}
           LIMITS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-LimitsTableName"}
           MEMORY_BUCKET: !ImportValue {"Fn::Sub": "${DataStackName}-MemoryBucketName"}
           RUN_EVERY_N_MINUTES: !Ref RunEveryNMinutes
@@ -545,6 +551,7 @@ Resources:
           STRATEGIES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-StrategiesTableName"}
           RUNS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-RunsTableName"}
           LOGS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-LogsTableName"}
+          TRACES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-TracesTableName"}
           LIMITS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-LimitsTableName"}
           MEMORY_BUCKET: !ImportValue {"Fn::Sub": "${DataStackName}-MemoryBucketName"}
           RUN_EVERY_N_MINUTES: !Ref RunEveryNMinutes
@@ -593,6 +600,7 @@ Resources:
           STRATEGIES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-StrategiesTableName"}
           RUNS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-RunsTableName"}
           LOGS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-LogsTableName"}
+          TRACES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-TracesTableName"}
           LIMITS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-LimitsTableName"}
           MEMORY_BUCKET: !ImportValue {"Fn::Sub": "${DataStackName}-MemoryBucketName"}
           RUN_EVERY_N_MINUTES: !Ref RunEveryNMinutes
@@ -641,6 +649,7 @@ Resources:
           STRATEGIES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-StrategiesTableName"}
           RUNS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-RunsTableName"}
           LOGS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-LogsTableName"}
+          TRACES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-TracesTableName"}
           LIMITS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-LimitsTableName"}
           MEMORY_BUCKET: !ImportValue {"Fn::Sub": "${DataStackName}-MemoryBucketName"}
           RUN_EVERY_N_MINUTES: !Ref RunEveryNMinutes
@@ -688,6 +697,7 @@ Resources:
           STRATEGIES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-StrategiesTableName"}
           RUNS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-RunsTableName"}
           LOGS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-LogsTableName"}
+          TRACES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-TracesTableName"}
           LIMITS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-LimitsTableName"}
           MEMORY_BUCKET: !ImportValue {"Fn::Sub": "${DataStackName}-MemoryBucketName"}
           RUN_EVERY_N_MINUTES: !Ref RunEveryNMinutes
