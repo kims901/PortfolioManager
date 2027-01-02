@@ -121,8 +121,32 @@ describe("Run now", () => {
     expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument(); // the switch goes once the run starts
   });
 
+  it("says a closed-market run uses the latest prices, and still lets it start", async () => {
+    const bodies: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/runs" && init?.method === "POST") {
+          bodies.push(init.body ? JSON.parse(String(init.body)) : null);
+          return jsonResponse({ run_id: "r-closed", status: "queued" }, 202);
+        }
+        if (url === "/api/portfolio") return jsonResponse({ market: { source: "massive", is_market_open: false } });
+        if (url.startsWith("/api/activity")) return jsonResponse({ logs: [], active_run: null });
+        return jsonResponse({ models: [] });
+      }),
+    );
+    renderWithProviders(<RunNowButton />);
+    await userEvent.click(screen.getByRole("button", { name: "Run now" }));
+    expect(await screen.findByText(/market is closed, so this run uses the latest prices/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Start run" }));
+    await screen.findByRole("button", { name: "Run started" });
+    expect(bodies).toHaveLength(1);
+    expect(screen.queryByText(/market is closed, so this run uses/)).not.toBeInTheDocument();
+  });
+
   it("shows why a run could not start", async () => {
-    const detail = "The market is closed, so the trader can't trade with live prices now.";
+    const detail = "A run is already in progress";
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

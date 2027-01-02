@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -119,6 +120,20 @@ def test_market_closed_exits_before_any_llm_call(repo, prices, onboarded):
         common.set_model_override(None)
     assert out["status"] == "skipped_market_closed"
     assert model.calls == () and fake.calls == []
+
+
+def test_run_now_goes_ahead_when_the_market_is_closed(repo, prices, onboarded, planner_model):
+    fake = FakeLambdas()
+    out = run_planner(PlannerEvent(user_id=onboarded, trigger="run_now"), _deps(repo, fake, market_open=False))
+    assert out["status"] == "succeeded"
+    assert fake.functions() == [get_settings().researcher_function, get_settings().trader_function]
+
+
+def test_scheduled_runs_still_skip_a_closed_market_unless_the_setting_is_on(repo, prices, onboarded, planner_model):
+    deps = _deps(repo, FakeLambdas(), market_open=False)
+    assert run_planner(PlannerEvent(user_id=onboarded, trigger="schedule"), deps)["status"] == "skipped_market_closed"
+    deps.settings = replace(deps.settings, run_even_when_market_is_closed=True)
+    assert run_planner(PlannerEvent(user_id=onboarded, trigger="schedule"), deps)["status"] == "succeeded"
 
 
 def test_overlapping_runs_are_skipped(repo, prices, onboarded, planner_model):

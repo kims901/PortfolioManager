@@ -231,20 +231,18 @@ def test_run_now_refuses_an_unknown_mode(client, repo):
         invoke.assert_not_called()
 
 
-def test_run_now_says_when_the_market_is_closed(client, repo, prices):
+def test_run_now_starts_when_the_market_is_closed(client, repo, prices):
     onboard(client)
-    prices.source = "massive"  # live prices: NYSE hours apply
+    prices.source = "massive"  # live prices: NYSE hours apply, but only to scheduled runs
     with (
         mock.patch.object(app_module, "is_market_open", return_value=False),
-        mock.patch.object(app_module, "next_open", return_value="2026-12-28T14:30:00+00:00"),
         mock.patch.object(app_module, "invoke_async") as invoke,
     ):
         r = client.post("/api/runs", headers=auth())
-    assert r.status_code == 409
-    assert r.json()["detail"].startswith("The market is closed")
-    assert "Monday, Dec 28 at 9:30 AM New York time" in r.json()["detail"]
-    invoke.assert_not_called()
-    assert repo.list_runs("user_alice") == []
+    assert r.status_code == 202
+    invoke.assert_called_once()
+    assert invoke.call_args.args[1]["trigger"] == "run_now"
+    assert repo.get_run("user_alice", r.json()["run_id"])["status"] == "queued"
 
 
 def test_a_run_shows_which_agent_is_working(client, repo):

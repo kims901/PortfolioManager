@@ -138,7 +138,7 @@ class Settings:
     bedrock_profile: str = ""  # local runs only: AWS profile for Bedrock (the local server fakes other credentials)
     local_mode: bool = False
     run_every_n_minutes: int = 60
-    run_even_when_market_is_closed: bool = False
+    run_even_when_market_is_closed: bool = False  # scheduled runs only; Run now always starts
     use_many_models: bool = False
     daily_run_cap: int = 24
     api_requests_per_minute: int = 25  # per signed-in user; 0 turns the limit off

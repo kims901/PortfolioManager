@@ -51,6 +51,7 @@ Parameters:
     MinValue: 15
   RunEvenWhenMarketIsClosed:
     Type: String
+    Description: Scheduled runs only. Run now always starts, at the latest prices when the market is closed.
     Default: "False"
     AllowedValues: ["True", "False", "true", "false"]
   UseManyModels:

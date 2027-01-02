@@ -53,3 +53,11 @@ async def test_research_still_fails_when_the_agent_fails(repo):
     finally:
         common.set_model_override(None)
     assert resp.ok is False and resp.brief is None
+
+
+def test_the_trader_is_told_when_the_market_is_closed():
+    brief = ResearchBrief.model_validate(BRIEF)
+    for message in (templates.trade_message, templates.rebalance_message):
+        assert templates.MARKET_CLOSED_NOTE in message("Buy quality.", "facts", brief, True, True)
+        assert templates.MARKET_CLOSED_NOTE not in message("Buy quality.", "facts", brief, True, False)
+        assert templates.MARKET_CLOSED_NOTE not in message("Buy quality.", "facts", brief, True)
