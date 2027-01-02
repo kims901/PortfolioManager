@@ -52,8 +52,11 @@ flowchart LR
 1. The user's schedule (or **Run now**) invokes the **Planner** with only `user_id` and a trigger
    (Run now also sends the mode the user left picked or switched to in the Start run window).
 2. Plain code checks, in order: the user picked a style; the market is open (NYSE calendar with
-   holidays and early closes; always open in simulator mode; any failure means closed) unless
-   `RUN_EVEN_WHEN_MARKET_IS_CLOSED`; the per-user lock (no overlapping runs); the daily run cap.
+   holidays and early closes; always open in simulator mode; any failure means closed) unless the
+   setting for this kind of run is on: `RUN_EVEN_WHEN_MARKET_IS_CLOSED` for a scheduled run (off by
+   default), `RUN_NOW_WHEN_MARKET_IS_CLOSED` for Run now (on by default); the per-user lock (no
+   overlapping runs); the daily run cap. A run that goes ahead on a closed market tells the Trader
+   so, and trades fill at the latest price the data source has (usually the last close).
    It takes the mode Run now sent, or otherwise (always for scheduled runs) reads the next mode
    (`trade` or `rebalance`) from DynamoDB, asks Clerk once whether the
    user is premium, and picks the Planner, Researcher and Trader models: the schedule's own

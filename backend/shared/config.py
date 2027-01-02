@@ -138,7 +138,8 @@ class Settings:
     bedrock_profile: str = ""  # local runs only: AWS profile for Bedrock (the local server fakes other credentials)
     local_mode: bool = False
     run_every_n_minutes: int = 60
-    run_even_when_market_is_closed: bool = False
+    run_even_when_market_is_closed: bool = False  # scheduled runs only
+    run_now_when_market_is_closed: bool = True  # Run now only: start it (at the latest prices) when NYSE is closed
     use_many_models: bool = False
     daily_run_cap: int = 24
     api_requests_per_minute: int = 25  # per signed-in user; 0 turns the limit off
@@ -221,6 +222,7 @@ def get_settings() -> Settings:
         local_mode=_bool("LOCAL_MODE", False),
         run_every_n_minutes=max(MIN_SCHEDULE_MINUTES, _int("RUN_EVERY_N_MINUTES", 60)),
         run_even_when_market_is_closed=_bool("RUN_EVEN_WHEN_MARKET_IS_CLOSED", False),
+        run_now_when_market_is_closed=_bool("RUN_NOW_WHEN_MARKET_IS_CLOSED", True),
         use_many_models=_bool("USE_MANY_MODELS", False),
         daily_run_cap=_int("DAILY_RUN_CAP", 24),
         api_requests_per_minute=_int("API_REQUESTS_PER_MINUTE", 25),

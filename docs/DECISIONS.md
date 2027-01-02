@@ -89,3 +89,9 @@ Amazon, OpenAI and DeepSeek models. Accounts that saved an old model ID fall bac
   error, timeout or other answer leaves the data alone.
 - **Local development** uses an in-memory moto server for DynamoDB, S3 and Scheduler. The only
   real AWS service a local run uses is Bedrock, signed with the profile in `BEDROCK_AWS_PROFILE`.
+- **Run now starts when the market is closed** (owner's request, Jan 2027), controlled by its own
+  setting, `RUN_NOW_WHEN_MARKET_IS_CLOSED` (on by default). With live prices the Trader is told the
+  market is closed and trades at the latest price Massive has (last trade, else snapshot, else
+  previous close: on a weekend, usually Friday's close or a later after-hours trade). Scheduled
+  runs keep their own setting, `RUN_EVEN_WHEN_MARKET_IS_CLOSED` (off), so a schedule doesn't repeat
+  the same trades on stale weekend prices.

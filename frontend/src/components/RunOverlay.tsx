@@ -6,7 +6,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, SERVER_UNREACHABLE, type AgentId, type Run, type RunMode } from "../api";
-import { isRunOver, useCancelRun, useRun, useRunEvents, useSettings } from "../hooks";
+import { isRunOver, useCancelRun, usePortfolio, useRun, useRunEvents, useSettings } from "../hooks";
 import { AgentArt } from "./AgentArt";
 import { AgentFeed, agentActivity } from "./AgentFeed";
 import { Icon } from "./Icons";
@@ -169,6 +169,11 @@ export function RunOverlay({
   const query = useRun(runId);
   const run = query.data;
   const models = useSettings().data?.models ?? [];
+  // Same cached query as the header's market badge. With RUN_NOW_WHEN_MARKET_IS_CLOSED on, Run now
+  // still starts when the market is closed; the window only says which prices the run will use.
+  const market = usePortfolio().data?.market;
+  const closedLive =
+    market?.source === "massive" && market.is_market_open === false && market.run_now_when_closed !== false;
   const modelLabel = (id: string | null | undefined) => (id ? (models.find((m) => m.id === id)?.label ?? id) : null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const startRef = useRef<HTMLButtonElement>(null);
@@ -240,6 +245,12 @@ export function RunOverlay({
           </div>
         </div>
         {ready && mode && onModeChange && <ModeSwitch mode={mode} nextMode={nextMode} onChange={onModeChange} />}
+        {ready && closedLive && (
+          <p className="muted run-mode-hint run-market-note">
+            The market is closed, so this run uses the latest prices (usually the last close) and any trades fill at
+            those prices.
+          </p>
+        )}
         {cancelError && (
           <p className="error run-cancel-error" role="alert">
             Could not cancel the run: {cancelError}

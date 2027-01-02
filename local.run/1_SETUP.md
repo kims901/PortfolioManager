@@ -19,7 +19,8 @@ cp frontend/.env.example frontend/.env.local
 | `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | Your Clerk development keys (Clerk dashboard, API keys) |
 | `TAVILY_API_KEY` | Required: without it the Researcher's search fails |
 | `BEDROCK_AWS_PROFILE`, `BEDROCK_REGION` | The AWS profile from [step 2](2_AWS_PROFILE_AND_BEDROCK.md), and `us-east-1` |
-| `RUN_EVEN_WHEN_MARKET_IS_CLOSED` | `True` to debug outside 9:30 AM to 4 PM New York time, on weekends and on holidays |
+| `RUN_EVEN_WHEN_MARKET_IS_CLOSED` | `True` to let scheduled runs go ahead outside 9:30 AM to 4 PM New York time, on weekends and on holidays |
+| `RUN_NOW_WHEN_MARKET_IS_CLOSED` | `True` (the default) lets Run now start while the market is closed, at the latest prices; `False` makes Start run answer “The market is closed…” |
 | `MASSIVE_API_KEY` | Optional: live prices and Massive's MCP server, which then needs the install below. Leave it empty for simulated prices |
 
 `USE_MANY_MODELS=True` (already in `.env.example`) lets you pick a model for each agent in the

@@ -273,7 +273,11 @@ def portfolio(
         "strategy_version": int(account.get("strategy_version") or 0),
         "latest_appraisal": account.get("latest_appraisal") or "",
         "next_mode": account.get("next_mode") or "trade",
-        "market": {"source": prices.source, "is_market_open": is_market_open(simulator)},
+        "market": {
+            "source": prices.source,
+            "is_market_open": is_market_open(simulator),
+            "run_now_when_closed": settings.run_now_when_market_is_closed,
+        },
         "active_run": _active_run(repo, user.user_id),
     }
 
@@ -417,15 +421,18 @@ def run_now(
     settings: Settings = Depends(get_app_settings),
     prices: PriceService = Depends(get_prices),
 ) -> dict[str, Any]:
-    """Starts a run and returns at once with its ID. The Planner does the work."""
+    """Starts a run and returns at once with its ID. The Planner does the work.
+
+    With RUN_NOW_WHEN_MARKET_IS_CLOSED on (the default), Run now goes ahead when the market is
+    closed and the Trader uses the latest prices the data source has (usually the last close)."""
     account = repo.get_account(user.user_id)
     if not account.get("onboarded"):
         raise HTTPException(status_code=409, detail="Pick a starting style first")
     _close_stale_runs(repo, user.user_id)
     if Locks(repo).holder(user.user_id, "run") or _active_run(repo, user.user_id):
         raise HTTPException(status_code=409, detail="A run is already in progress")
-    # The Planner would skip the run at once, so say why here instead of starting it.
-    if not settings.run_even_when_market_is_closed and not is_market_open(prices.source == "simulator"):
+    # With the setting off, the Planner would skip the run at once, so say why here instead.
+    if not settings.run_now_when_market_is_closed and not is_market_open(prices.source == "simulator"):
         raise HTTPException(status_code=409, detail=_market_closed_detail())
     limiter.check(user.user_id, "run_now")
     if limiter.runs_today(user.user_id) >= settings.daily_run_cap:

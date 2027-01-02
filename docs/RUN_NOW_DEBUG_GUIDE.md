@@ -7,7 +7,7 @@ Written Dec 24, 2026, and updated Dec 25, 2026, for `main` at commit `204eb36` (
 A run takes two clicks: **Run now** opens the Run now window, and **Start run** in that window sends the request. The API answers in about a second with a run ID; all the agent work happens afterwards in the Planner Lambda while the window polls the run every 15 seconds. Line numbers below are for `main` at commit `204eb36` (after PR #24).
 
 1. **Browser** sends `POST /api/runs` with a Clerk token when you press Start run (`Home.tsx`, `RunOverlay.tsx`, `hooks.ts`, `api.ts`).
-2. **API Lambda** checks the token, the per-user limits and onboarding, closes runs that died without finishing, checks the run lock and market hours, saves a `queued` run, starts the Planner without waiting, and answers 202.
+2. **API Lambda** checks the token, the per-user limits and onboarding, closes runs that died without finishing, checks the run lock, checks market hours only when `RUN_NOW_WHEN_MARKET_IS_CLOSED` is off (it is on by default, so Run now starts on weekends too), saves a `queued` run, starts the Planner without waiting, and answers 202.
 3. **Planner** asks Clerk whether the user is premium, takes the run lock, picks the models, marks the run `running` with `agent=planner`, and makes one small Bedrock call to choose the research focus.
 4. **Researcher** (called by the Planner, which waits; the run shows `agent=researcher`) searches with Tavily and Fetch, reads and updates the user’s memory, and returns a `ResearchBrief`.
 5. **Trader** (called by the Planner, which waits; `agent=trader`) reads prices, trades through the Accounts MCP server, may ask the Researcher one follow-up question, and returns an appraisal.
@@ -37,15 +37,15 @@ Each row is one step in the order it runs; the last column is what you see when 
 | --- | --- | --- | --- |
 | 6 | `backend/api/handler.py:9`, `backend/api/app.py:92-123` `observe` | Mangum hands the request to FastAPI. The middleware sets `request_id` (also returned as `X-Request-ID`) and writes one `request` access line with route, status and duration. | Unexpected error: 500 “Something went wrong. Reference: \<request\_id>” and a traceback in the API log |
 | 7 | `backend/api/deps.py:71-92` `current_user`, `backend/shared/auth.py:61-92` `verify` | Checks the token again (RS256, audience, issuer, `azp`, `sub` starts with `user_`), reads the `premium` claim, then counts the request against `API_REQUESTS_PER_MINUTE` (25). | 401 “Sign in required” (log line `sign-in rejected` with the reason); 429 “Too many requests” |
-| 8 | `app.py:407-409` | Account must be onboarded. | 409 “Pick a starting style first” |
-| 9 | `app.py:410`, `_close_stale_runs` 161-173 | Any of the 3 newest runs still `queued` or `running` after 20 minutes without progress is marked `failed`, `error_type=stale`. |  |
-| 10 | `app.py:411-412`, `_active_run` 154-158 | No run lock held, and no recent run still `queued` or `running`. | 409 “A run is already in progress” |
-| 11 | `app.py:413-415` | With live (Massive) prices, the market must be open unless `RUN_EVEN_WHEN_MARKET_IS_CLOSED=True`. | 409 “The market is closed… It opens …” |
-| 12 | `app.py:416`, `limits.py:24-29, 108-116` | Run now limit: 6 an hour per user. | 429 “Rate limit reached” with `Retry-After` |
-| 13 | `app.py:417-418` | Today’s runs must be under `DAILY_RUN_CAP` (24). | 429 “Daily limit of 24 agent runs reached.” |
-| 14 | `app.py:419-420` | New `r-…` run ID; the run is saved with `status=queued`, `trigger=run_now`. |  |
-| 15 | `app.py:421-424`, `backend/shared/invoke.py:166-181` `invoke_async` | Starts the Planner with `InvocationType=Event` (fire and forget). Locally it starts a thread instead. | 503 “Could not start the run”; the run is saved as `failed` (lines 425-428) |
-| 16 | `app.py:429` | Returns 202 `{run_id, status: "queued"}`. |  |
+| 8 | `app.py:428-430` | Account must be onboarded. | 409 “Pick a starting style first” |
+| 9 | `app.py:431`, `_close_stale_runs` 161-173 | Any of the 3 newest runs still `queued` or `running` after 20 minutes without progress is marked `failed`, `error_type=stale`. |  |
+| 10 | `app.py:432-433`, `_active_run` 154-158 | No run lock held, and no recent run still `queued` or `running`. | 409 “A run is already in progress” |
+| 11 | `app.py:434-436` | Market hours, only with live (Massive) prices and `RUN_NOW_WHEN_MARKET_IS_CLOSED=False`. On by default, so Run now starts when the market is closed and the Trader trades at the latest prices Massive has, usually the last close. | 409 “The market is closed… It opens …” (setting off only) |
+| 12 | `app.py:437`, `limits.py:24-29, 108-116` | Run now limit: 6 an hour per user. | 429 “Rate limit reached” with `Retry-After` |
+| 13 | `app.py:438-439` | Today’s runs must be under `DAILY_RUN_CAP` (24). | 429 “Daily limit of 24 agent runs reached.” |
+| 14 | `app.py:440-441` | New `r-…` run ID; the run is saved with `status=queued`, `trigger=run_now`. |  |
+| 15 | `app.py:442-447`, `backend/shared/invoke.py:166-181` `invoke_async` | Starts the Planner with `InvocationType=Event` (fire and forget). Locally it starts a thread instead. | 503 “Could not start the run”; the run is saved as `failed` (lines 448-451) |
+| 16 | `app.py:452` | Returns 202 `{run_id, status: "queued"}`. |  |
 
 Each of these steps is explained in the next section. Run now does no model or premium check: the model is checked when the user saves Settings (`_check_model`, `app.py:589-594`: 400 or 403), and checked again by the Planner in step 23.
 
@@ -57,7 +57,7 @@ Each of these steps is explained in the next section. Run now does no model or p
 | 18 | 176-178 | Was the run cancelled while still queued? | `cancelled` |
 | 19 | 180-184 | Account exists and is onboarded. | `skipped_not_ready` |
 | 20 | 186-193 | Premium from Clerk’s API (`plans.py:37-44`). A scheduled run for a user Clerk says isn’t premium pauses their schedule (`_pause_schedule` 122-136). Run now goes on either way; if Clerk can’t answer, the run counts as standard and logs `premium status unavailable`. | `skipped_not_premium` (scheduled runs only) |
-| 21 | 195-197 | Market hours. The API already refuses Run now when the market is closed, so this mostly stops scheduled runs. | `skipped_market_closed`, before any model call |
+| 21 | 205-215 | Market hours. A scheduled run goes ahead on a closed market only with `RUN_EVEN_WHEN_MARKET_IS_CLOSED=True`; Run now only with `RUN_NOW_WHEN_MARKET_IS_CLOSED=True` (the default). | `skipped_market_closed`, before any model call |
 | 22 | 199-204, lock in `limits.py:44-87` | Takes the per-user run lock for 15 minutes. | `skipped_locked` |
 | 23 | 207-211 | Mode comes from the event's `mode` for Run now, otherwise from `next_mode`; models from `user_models` (`config.py`). |  |
 | 24 | 215-219 | Counts the run against the daily cap. | `skipped_limit` |
@@ -101,16 +101,16 @@ When the run’s status is no longer `queued` or `running`, polling stops, the w
 
 **The body, line by line**
 
-1. **Lines 407-409, onboarded?** `repo.get_account` loads the account; a user with no account at all gets 404 “Account not set up yet” from the `AccountMissing` handler. Without a starting style, the answer is 409 “Pick a starting style first”.
-2. **Line 410, clean up dead runs.** `_close_stale_runs` (lines 161-173) looks at the user’s 3 newest runs. Any still `queued` or `running` with no progress for more than 20 minutes (`STALE_RUN_SECONDS`, the 15-minute run lock plus 5, line 80) is marked `failed` with `error_type=stale`. This is what clears a run whose Planner was killed by its 900 s Lambda timeout or by stopping the local server.
-3. **Lines 411-412, one run at a time.** 409 “A run is already in progress” if the Planner’s run lock is held, or if one of the 3 newest runs is still `queued` or `running` and not stale (`_active_run`, lines 154-158). The second check covers the short gap after a run is queued but before the Planner takes the lock.
-4. **Lines 413-415, market hours.** With live Massive prices and `RUN_EVEN_WHEN_MARKET_IS_CLOSED` off, a closed market gives 409 with a message from `_market_closed_detail` (lines 432-443), such as “The market is closed, so the trader can’t trade with live prices now. It opens Monday, Dec 28 at 9:30 AM New York time.” With simulated prices the market always counts as open. The Planner checks this again, but stopping here tells the user why instead of starting a run that would only be skipped.
-5. **Line 416, hourly limit.** `limiter.check(..., "run_now")` adds one to this hour’s counter and raises `LimitExceeded` past 6 an hour, which becomes 429 with `Retry-After`. The attempt is counted even if a later step fails.
-6. **Lines 417-418, daily cap.** `runs_today` only reads today’s (UTC) count; it does not add to it. At `DAILY_RUN_CAP` (24) the answer is 429 “Daily limit of 24 agent runs reached.” The Planner is what adds the run to that count, when it really starts.
-7. **Lines 419-420, save the run.** `new_id("r-")` makes an ID that sorts by time (`r-20261225T032201Z-1a2b3c4d`), which is why “the 3 newest runs” above can be read straight off the runs table. The run is saved as `queued` with `trigger=run_now` before the Planner starts, so the page’s first poll already shows it and the Planner finds the row to update.
-8. **Lines 421-424, start the Planner.** `invoke_async` sends the payload `{user_id, trigger, run_id}` with `InvocationType=Event`, so AWS queues it and answers at once (locally it starts a thread). The user ID comes only from the verified token. `log_context(run_id=...)` stamps the run ID on the log lines written during the call, which is how the API’s part shows up in a Logs Insights query by run ID.
-9. **Lines 425-428, if the Planner can’t be started.** The error and traceback are logged, the run is saved as `failed` with “Could not start the run” so it doesn’t block the next click, and the browser gets 503.
-10. **Line 429, done.** Returns `{"run_id": ..., "status": "queued"}` with status 202. The page then refreshes its activity, runs and portfolio queries and polls every 20 s until the run finishes.
+1. **Lines 428-430, onboarded?** `repo.get_account` loads the account; a user with no account at all gets 404 “Account not set up yet” from the `AccountMissing` handler. Without a starting style, the answer is 409 “Pick a starting style first”.
+2. **Line 431, clean up dead runs.** `_close_stale_runs` (lines 161-173) looks at the user’s 3 newest runs. Any still `queued` or `running` with no progress for more than 20 minutes (`STALE_RUN_SECONDS`, the 15-minute run lock plus 5, line 80) is marked `failed` with `error_type=stale`. This is what clears a run whose Planner was killed by its 900 s Lambda timeout or by stopping the local server.
+3. **Lines 432-433, one run at a time.** 409 “A run is already in progress” if the Planner’s run lock is held, or if one of the 3 newest runs is still `queued` or `running` and not stale (`_active_run`, lines 154-158). The second check covers the short gap after a run is queued but before the Planner takes the lock.
+4. **Lines 434-436, market hours.** With `RUN_NOW_WHEN_MARKET_IS_CLOSED` on (the default), Run now starts whether or not the market is open. With it off, live prices and a closed market give 409 with a message from `_market_closed_detail` (lines 455-466), such as “The market is closed, so the trader can’t trade with live prices now. It opens Monday, Jan 4 at 9:30 AM New York time.” With live Massive prices and the exchange closed (weekends, holidays, outside 9:30 AM to 4 PM New York time), the Trader's message says the market is closed, and `get_price` gives the latest price Massive has: the last trade (which can be an after-hours trade), else the snapshot, else the previous close (`market_data.py`). Trades fill at that price. Scheduled runs follow `RUN_EVEN_WHEN_MARKET_IS_CLOSED` instead (step 21).
+5. **Line 437, hourly limit.** `limiter.check(..., "run_now")` adds one to this hour’s counter and raises `LimitExceeded` past 6 an hour, which becomes 429 with `Retry-After`. The attempt is counted even if a later step fails.
+6. **Lines 438-439, daily cap.** `runs_today` only reads today’s (UTC) count; it does not add to it. At `DAILY_RUN_CAP` (24) the answer is 429 “Daily limit of 24 agent runs reached.” The Planner is what adds the run to that count, when it really starts.
+7. **Lines 440-441, save the run.** `new_id("r-")` makes an ID that sorts by time (`r-20261225T032201Z-1a2b3c4d`), which is why “the 3 newest runs” above can be read straight off the runs table. The run is saved as `queued` with `trigger=run_now` before the Planner starts, so the page’s first poll already shows it and the Planner finds the row to update.
+8. **Lines 442-447, start the Planner.** `invoke_async` sends the payload `{user_id, trigger, run_id}` with `InvocationType=Event`, so AWS queues it and answers at once (locally it starts a thread). The user ID comes only from the verified token. `log_context(run_id=...)` stamps the run ID on the log lines written during the call, which is how the API’s part shows up in a Logs Insights query by run ID.
+9. **Lines 448-451, if the Planner can’t be started.** The error and traceback are logged, the run is saved as `failed` with “Could not start the run” so it doesn’t block the next click, and the browser gets 503.
+10. **Line 452, done.** Returns `{"run_id": ..., "status": "queued"}` with status 202. The page then refreshes its activity, runs and portfolio queries and polls every 20 s until the run finishes.
 
 **Why the checks come in this order:** the free, read-only checks run first (account, stale runs, lock, market), so a click that can’t start a run doesn’t use up one of the 6 hourly Run nows. The run record is written before the Planner is invoked, and marked `failed` if the invoke fails, so a failed start never leaves a `queued` run behind; a run that dies later is closed by the stale check in step 2.
 
@@ -120,16 +120,16 @@ When the run’s status is no longer `queued` or `running`, polling stops, the w
 
 | Status | Message | Where |
 | --- | --- | --- |
-| 202 | `{run_id, status: "queued"}` | Line 429 |
+| 202 | `{run_id, status: "queued"}` | Line 452 |
 | 401 | Sign in required | `current_user` |
-| 404 | Account not set up yet | `get_account`, line 407 |
-| 409 | Pick a starting style first | Line 409 |
-| 409 | A run is already in progress | Line 412 |
-| 409 | The market is closed, … It opens … | Line 415 |
+| 404 | Account not set up yet | `get_account`, line 428 |
+| 409 | Pick a starting style first | Line 430 |
+| 409 | A run is already in progress | Line 433 |
+| 409 | The market is closed, … It opens … (only with `RUN_NOW_WHEN_MARKET_IS_CLOSED=False`) | Line 436 |
 | 429 | Too many requests (120 a minute) | `current_user` |
-| 429 | Rate limit reached (6 an hour) | Line 416 |
-| 429 | Daily limit of 24 agent runs reached. | Line 418 |
-| 503 | Could not start the run | Line 428 |
+| 429 | Rate limit reached (6 an hour) | Line 437 |
+| 429 | Daily limit of 24 agent runs reached. | Line 439 |
+| 503 | Could not start the run | Line 451 |
 
 ## Run now sequence
 
@@ -142,7 +142,7 @@ sequenceDiagram
   participant P as Planner Lambda
   B->>G: Start run: POST /api/runs + Clerk token
   G->>A: request (JWT checked, throttled)
-  Note over A: token, onboarded, stale runs, lock,<br/>market hours, 6 an hour, 24 a day
+  Note over A: token, onboarded, stale runs, lock,<br/>market hours (setting off only), 6 an hour, 24 a day
   A->>D: put_run status=queued
   A-)P: invoke_async (Event), no wait
   A-->>B: 202 run_id, status queued
@@ -165,7 +165,7 @@ The Planner is the only coordinator: it calls the Researcher, waits for the brie
 
 **How the Planner is started**
 
-1. `run_now` builds `payload = {"user_id", "trigger": "run_now", "run_id"}` (`app.py:421`) and calls `invoke_async(settings.planner_function, payload)` (line 424). `PLANNER_FUNCTION` holds the Planner’s ARN (`infra/backend.yaml:505`).
+1. `run_now` builds `payload = {"user_id", "trigger": "run_now", "run_id"}` (`app.py:442`) and calls `invoke_async(settings.planner_function, payload)` (line 447). `PLANNER_FUNCTION` holds the Planner’s ARN (`infra/backend.yaml:505`).
 2. `invoke_async` (`invoke.py:166-181`) adds `parent_span_id`, opens the `agent start` span and calls Lambda’s `invoke` with `InvocationType="Event"`. AWS queues the event and answers at once, so the API never sees the Planner’s result. AWS doesn’t retry a failed Planner (`MaximumRetryAttempts: 0`); an event it can’t deliver goes to the dead-letter queue.
 3. AWS runs `planner.handler` (`planner.py:386-393`): it validates the payload as a `PlannerEvent`, builds `PlannerDeps` (repo, settings, and `invoke=invoke_sync` for the agent calls) and calls `run_planner`.
 4. A scheduled run arrives the same way from EventBridge Scheduler, with only `{user_id, trigger: "schedule"}` (`schedules.py:202`); the Planner then makes the run ID itself.
@@ -189,7 +189,7 @@ The Planner is the only coordinator: it calls the Researcher, waits for the brie
 
 | Call | Code | Kind | Payload in, answer out | Wait limit |
 | --- | --- | --- | --- | --- |
-| API to Planner | `app.py:424`, `invoke.py:166` | Async (`Event`) | `PlannerEvent` {user\_id, trigger, run\_id, parent\_span\_id}; no answer | 10 s to hand over |
+| API to Planner | `app.py:447`, `invoke.py:166` | Async (`Event`) | `PlannerEvent` {user\_id, trigger, run\_id, parent\_span\_id}; no answer | 10 s to hand over |
 | Planner to Researcher (initial) | `planner.py:258-269`, `invoke.py:132` | Sync (`RequestResponse`) | `ResearchRequest` {user\_id, run\_id, request text, model, purpose=initial, parent\_span\_id} to `ResearchResponse` {ok, brief, error, error\_type, duration\_s, tokens} | 250 s |
 | Planner to Trader | `planner.py:299-312` | Sync | `TraderRequest` {user\_id, run\_id, mode, model, researcher\_model, brief, deadline\_epoch, parent\_span\_id} to `TraderResponse` {ok, appraisal, trades, followups, error, error\_type, duration\_s, tokens} | up to 570 s |
 | Trader to Researcher (follow-up) | `trader.py:55-104` `FollowUpResearch` | Sync, run as the Trader’s `Researcher` tool | `ResearchRequest` with purpose=followup; the brief goes back to the model as JSON headed “Untrusted research data” | 250 s |
@@ -282,7 +282,7 @@ Solid arrows are calls and dashed arrows are answers; every call here waits for 
 | `.env` | `CLERK_SECRET_KEY` | The Planner’s premium lookup; without it every run is standard (log: `premium status unavailable`) |
 | `.env` | `BEDROCK_AWS_PROFILE`, `BEDROCK_REGION` | The AWS profile that signs model calls; it needs `bedrock:InvokeModel` (run `aws sso login` first if it is an SSO profile) |
 | `.env` | `TAVILY_API_KEY` | Required: without it the Researcher’s search fails |
-| `.env` | `MASSIVE_API_KEY` | Optional. With it, real exchange hours apply: on weekends, holidays such as Dec 25, and outside 9:30 AM to 4 PM New York time, Start run answers 409 “The market is closed…” unless you set `RUN_EVEN_WHEN_MARKET_IS_CLOSED=True` or leave the key empty |
+| `.env` | `MASSIVE_API_KEY` | Optional. With it, real exchange hours apply: on weekends, holidays such as Dec 25, and outside 9:30 AM to 4 PM New York time, scheduled runs are skipped (`skipped_market_closed`) unless you set `RUN_EVEN_WHEN_MARKET_IS_CLOSED=True` or leave the key empty. Start run still starts with `RUN_NOW_WHEN_MARKET_IS_CLOSED=True` (the default), and the Trader trades at the latest prices Massive has; set it to `False` to get 409 “The market is closed…” instead |
 | `.env` | `USE_MANY_MODELS`, `DAILY_RUN_CAP`, `API_REQUESTS_PER_MINUTE` | Model choice and limits, as in AWS |
 | `.env` | `SUPPORT_PHONE` | Optional: the number in the message a failed run shows (`xxx-xxx-xxxx` if empty) |
 | `frontend/.env.local` | `VITE_CLERK_PUBLISHABLE_KEY`, `VITE_CLERK_JWT_TEMPLATE` | Sign-in on `localhost:5173` |
@@ -297,7 +297,7 @@ Solid arrows are calls and dashed arrows are answers; every call here waits for 
 
 | Stop at | File and line | What you see there |
 | --- | --- | --- |
-| Start run arrives | `backend/api/app.py:407` | The verified user and their account |
+| Start run arrives | `backend/api/app.py:428` | The verified user and their account |
 | Stale runs closed | `app.py:164` | A run the API is about to mark `stale` |
 | The Planner is started | `backend/shared/invoke.py:171` | The payload handed to the Planner thread |
 | Planner begins | `backend/agents/planner.py:176` | The event, before the first cancel check |
@@ -424,7 +424,7 @@ fields @timestamp, run_id, trigger, status, duration_s, tokens
 | What you see | Where it shows | Likely cause |
 | --- | --- | --- |
 | “Sign in required” in the window | API log `sign-in rejected` with a reason, or `authError` in the access log | Token template, audience or `CLERK_AUTHORIZED_PARTIES` doesn’t match the site |
-| 409 “The market is closed…” | The window; nothing reaches the Planner | Live Massive prices and the exchange is closed |
+| 409 “The market is closed…” | The window; nothing reaches the Planner | `RUN_NOW_WHEN_MARKET_IS_CLOSED` is off, prices are live and the exchange is closed |
 | 429 “Rate limit reached” or “Daily limit of 24…” | API log `rate limit reached` with `limit` | 6 Start runs an hour, or 24 runs a day |
 | 409 “A run is already in progress” | Latest run record is `queued` or `running` and less than 20 minutes old | A run really is working; open the window to watch or cancel it |
 | 503 “Could not start the run” | API log `agent start failed` with `kind` | Wrong Planner name, missing invoke permission, or `throttled` |

@@ -39,6 +39,7 @@ from backend.shared.config import (
 from backend.shared.db import Repository
 from backend.shared.invoke import invoke_sync
 from backend.shared.market_data import get_price_service
+from backend.shared.market_hours import is_exchange_open
 from backend.shared.models import ResearchRequest, ResearchResponse, TraderRequest, TraderResponse
 from backend.shared.observability import (
     current_span_id,
@@ -158,7 +159,11 @@ async def _run_trader(
         strategy = str(account.get("strategy") or "")
         facts = facts_text(performance_facts(repo, req.user_id, get_price_service()))
         live = market_is_live()
-        message = (trade_message if req.mode == "trade" else rebalance_message)(strategy, facts, req.brief, live)
+        # A Run now can start while the market is closed; say so, since prices are then the last ones.
+        closed = live and not is_exchange_open()
+        message = (trade_message if req.mode == "trade" else rebalance_message)(
+            strategy, facts, req.brief, live, closed
+        )
         budget = max(30.0, req.deadline_epoch - time.time() - 20)
 
         def make_agent(servers: list[Any]) -> Agent[Any]:

@@ -4,6 +4,7 @@
   "STACK_PREFIX": "portfolio-manager",
   "RUN_EVERY_N_MINUTES": 60,
   "RUN_EVEN_WHEN_MARKET_IS_CLOSED": false,
+  "RUN_NOW_WHEN_MARKET_IS_CLOSED": true,
   "USE_MANY_MODELS": false,
   "BEDROCK_REGION": "us-east-1",
   "DAILY_RUN_CAP": 24,

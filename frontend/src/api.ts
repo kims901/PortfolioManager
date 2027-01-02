@@ -46,7 +46,7 @@ export interface Portfolio {
   strategy_version: number;
   latest_appraisal: string;
   next_mode: RunMode;
-  market: { source: "massive" | "simulator"; is_market_open: boolean };
+  market: { source: "massive" | "simulator"; is_market_open: boolean; run_now_when_closed?: boolean };
   active_run: ActiveRun | null;
 }
 
