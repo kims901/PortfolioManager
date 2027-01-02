@@ -132,6 +132,7 @@ describe("Run now", () => {
           return jsonResponse({ run_id: "r-closed", status: "queued" }, 202);
         }
         if (url === "/api/portfolio") return jsonResponse({ market: { source: "massive", is_market_open: false } });
+        if (url === "/api/runs/r-closed") return jsonResponse({ ...base, run_id: "r-closed", status: "queued", agent: null });
         if (url.startsWith("/api/activity")) return jsonResponse({ logs: [], active_run: null });
         return jsonResponse({ models: [] });
       }),
