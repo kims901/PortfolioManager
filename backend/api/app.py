@@ -18,6 +18,7 @@ from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -272,7 +273,11 @@ def portfolio(
         "strategy_version": int(account.get("strategy_version") or 0),
         "latest_appraisal": account.get("latest_appraisal") or "",
         "next_mode": account.get("next_mode") or "trade",
-        "market": {"source": prices.source, "is_market_open": is_market_open(simulator)},
+        "market": {
+            "source": prices.source,
+            "is_market_open": is_market_open(simulator),
+            "run_now_when_closed": settings.run_now_when_market_is_closed,
+        },
         "active_run": _active_run(repo, user.user_id),
     }
 
@@ -414,17 +419,21 @@ def run_now(
     repo: Repository = Depends(get_repo),
     limiter: RateLimiter = Depends(get_limiter),
     settings: Settings = Depends(get_app_settings),
+    prices: PriceService = Depends(get_prices),
 ) -> dict[str, Any]:
     """Starts a run and returns at once with its ID. The Planner does the work.
 
-    Run now goes ahead when the market is closed: the Trader then uses the latest prices the
-    data source has (usually the last close). Market hours stop only scheduled runs."""
+    With RUN_NOW_WHEN_MARKET_IS_CLOSED on (the default), Run now goes ahead when the market is
+    closed and the Trader uses the latest prices the data source has (usually the last close)."""
     account = repo.get_account(user.user_id)
     if not account.get("onboarded"):
         raise HTTPException(status_code=409, detail="Pick a starting style first")
     _close_stale_runs(repo, user.user_id)
     if Locks(repo).holder(user.user_id, "run") or _active_run(repo, user.user_id):
         raise HTTPException(status_code=409, detail="A run is already in progress")
+    # With the setting off, the Planner would skip the run at once, so say why here instead.
+    if not settings.run_now_when_market_is_closed and not is_market_open(prices.source == "simulator"):
+        raise HTTPException(status_code=409, detail=_market_closed_detail())
     limiter.check(user.user_id, "run_now")
     if limiter.runs_today(user.user_id) >= settings.daily_run_cap:
         raise LimitExceeded(f"Daily limit of {settings.daily_run_cap} agent runs reached.", retry_after=3600)
@@ -441,6 +450,20 @@ def run_now(
         repo.update_run(user.user_id, run_id, status="failed", error="Could not start the run")
         raise HTTPException(status_code=503, detail="Could not start the run") from e
     return {"run_id": run_id, "status": "queued"}
+
+
+def _market_closed_detail() -> str:
+    """Why Run now can't start with live prices outside NYSE hours, with the next open in New York time."""
+    text = "The market is closed, so the trader can't trade with live prices now."
+    opens = next_open()
+    if opens:
+        try:
+            when = datetime.fromisoformat(opens).astimezone(ZoneInfo("America/New_York"))
+            hour = when.strftime("%I:%M %p").lstrip("0")
+            text += f" It opens {when.strftime('%A, %b')} {when.day} at {hour} New York time."
+        except ValueError:
+            pass
+    return text
 
 
 # Failed runs keep their technical error in the run record and the logs; users see only this.

@@ -223,6 +223,7 @@ jobs:
               --param "ClerkAuthorizedParties=$1" \
               --param "RunEveryNMinutes=${RUN_EVERY_N_MINUTES}" \
               --param "RunEvenWhenMarketIsClosed=${RUN_EVEN_WHEN_MARKET_IS_CLOSED}" \
+              --param "RunNowWhenMarketIsClosed=${RUN_NOW_WHEN_MARKET_IS_CLOSED}" \
               --param "UseManyModels=${USE_MANY_MODELS}" \
               --param "DailyRunCap=${DAILY_RUN_CAP}" \
               --param "ApiRequestsPerMinute=${API_REQUESTS_PER_MINUTE}" \

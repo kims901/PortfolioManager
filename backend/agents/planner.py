@@ -203,14 +203,15 @@ def _run_planner(event: PlannerEvent, deps: PlannerDeps, run_id: str) -> dict[st
         _pause_schedule(deps, user_id, account)
         return record("skipped_not_premium", error=SCHEDULE_NEEDS_PREMIUM)
 
-    # Market hours stop only scheduled runs (unless RUN_EVEN_WHEN_MARKET_IS_CLOSED). Run now always
-    # goes ahead: with the market closed, the Trader trades at the latest prices the data source has.
+    # A closed market stops a scheduled run unless RUN_EVEN_WHEN_MARKET_IS_CLOSED, and Run now unless
+    # RUN_NOW_WHEN_MARKET_IS_CLOSED (on by default). A run that goes ahead trades at the latest prices.
     prices = get_price_service()
-    if (
-        event.trigger == "schedule"
-        and not settings.run_even_when_market_is_closed
-        and not deps.market_open(prices.source == "simulator")
-    ):
+    closed_ok = (
+        settings.run_even_when_market_is_closed
+        if event.trigger == "schedule"
+        else settings.run_now_when_market_is_closed
+    )
+    if not closed_ok and not deps.market_open(prices.source == "simulator"):
         return record("skipped_market_closed")  # exits before any LLM call
 
     locks = Locks(repo)

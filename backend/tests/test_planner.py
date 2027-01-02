@@ -129,6 +129,13 @@ def test_run_now_goes_ahead_when_the_market_is_closed(repo, prices, onboarded, p
     assert fake.functions() == [get_settings().researcher_function, get_settings().trader_function]
 
 
+def test_run_now_skips_a_closed_market_when_its_setting_is_off(repo, prices, onboarded, planner_model):
+    deps = _deps(repo, FakeLambdas(), market_open=False)
+    deps.settings = replace(deps.settings, run_now_when_market_is_closed=False)
+    out = run_planner(PlannerEvent(user_id=onboarded, trigger="run_now"), deps)
+    assert out["status"] == "skipped_market_closed"
+
+
 def test_scheduled_runs_still_skip_a_closed_market_unless_the_setting_is_on(repo, prices, onboarded, planner_model):
     deps = _deps(repo, FakeLambdas(), market_open=False)
     assert run_planner(PlannerEvent(user_id=onboarded, trigger="schedule"), deps)["status"] == "skipped_market_closed"

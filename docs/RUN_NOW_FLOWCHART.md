@@ -7,9 +7,10 @@ flowchart TD
     A["Run now, then Start run<br/><small>Browser sends POST /api/runs</small>"]
     B{"Signed in and onboarded?<br/><small>API checks the Clerk token</small>"}
     C{"Another run active?<br/><small>Stale runs closed first</small>"}
+    D{"Market open?<br/><small>Checked only with live prices<br/>and RUN_NOW_WHEN_MARKET_IS_CLOSED off</small>"}
     E{"Under the run limits?<br/><small>6 an hour, 24 a day</small>"}
     F["Save run as queued<br/><small>Start Planner (async), answer 202</small>"]
-    G{"Planner: checks and lock<br/><small>Premium, lock, daily cap</small>"}
+    G{"Planner: checks and lock<br/><small>Premium, market, lock, daily cap</small>"}
     H["Planner: choose focus<br/><small>One Bedrock call, 45 s</small>"]
     I{"Researcher: write the brief<br/><small>Tavily, Fetch, memory</small>"}
     J{"Trader: trade or hold<br/><small>Prices, trades, 1 follow-up</small>"}
@@ -17,6 +18,7 @@ flowchart TD
 
     X1["401 or 409<br/><small>Sign in or pick a style</small>"]
     X2["409<br/><small>Run in progress</small>"]
+    X3["409<br/><small>Market is closed</small>"]
     X4["429<br/><small>Limit reached</small>"]
     X5["Skipped<br/><small>Or cancelled</small>"]
     X6["Research failed<br/><small>No trades this run</small>"]
@@ -25,8 +27,10 @@ flowchart TD
     A --> B
     B -- yes --> C
     B -- no --> X1
-    C -- no --> E
+    C -- no --> D
     C -- yes --> X2
+    D -- "yes, or setting on" --> E
+    D -- no --> X3
     E -- yes --> F
     E -- no --> X4
     F --> G
@@ -42,12 +46,12 @@ flowchart TD
     classDef agent fill:#EEEDFE,stroke:#534AB7,color:#26215C
     classDef stop fill:#FAECE7,stroke:#993C1D,color:#4A1B0C
     classDef done fill:#E1F5EE,stroke:#0F6E56,color:#04342C
-    class A,B,C,E,F api
+    class A,B,C,D,E,F api
     class G,H,I,J agent
-    class X1,X2,X4,X5,X6,X7 stop
+    class X1,X2,X3,X4,X5,X6,X7 stop
     class K done
 ```
 
-Run now starts whether or not the market is open. With live prices and the market closed, the Trader is told so and trades at the latest prices Massive has (usually the last close, or a later after-hours trade). Market hours stop only scheduled runs (`skipped_market_closed`, unless `RUN_EVEN_WHEN_MARKET_IS_CLOSED` is on).
+With `RUN_NOW_WHEN_MARKET_IS_CLOSED` on (the default), Run now starts whether or not the market is open. With live prices and the market closed, the Trader is told so and trades at the latest prices Massive has (usually the last close, or a later after-hours trade). Scheduled runs follow `RUN_EVEN_WHEN_MARKET_IS_CLOSED` (off by default, so they are `skipped_market_closed`).
 
 At any step, **Cancel run** marks the run `cancelled` and frees the lock; each agent stops at its next model or tool call. A run with no progress for 20 minutes is closed as `failed` with `error_type: stale` the next time the API looks at your runs.

@@ -477,3 +477,21 @@ def test_per_minute_request_limit_clears_what_one_tab_sends_and_matches_every_de
         rf"ApiRequestsPerMinute:\n\s+Type: Number\n\s+Default: {default}\n", (root / "infra/backend.yaml").read_text()
     )
     assert f'_int("API_REQUESTS_PER_MINUTE", {default})' in (root / "backend/shared/config.py").read_text()
+
+
+def test_run_now_when_market_is_closed_is_on_everywhere_by_default():
+    """RUN_NOW_WHEN_MARKET_IS_CLOSED: on in the code, config/settings.json, .env.example and infra/backend.yaml."""
+    import json
+    import re
+
+    root = Path(__file__).resolve().parents[2]
+    assert json.loads((root / "config/settings.json").read_text())["RUN_NOW_WHEN_MARKET_IS_CLOSED"] is True
+    assert "RUN_NOW_WHEN_MARKET_IS_CLOSED=True\n" in (root / ".env.example").read_text()
+    backend = (root / "infra/backend.yaml").read_text()
+    assert re.search(r'RunNowWhenMarketIsClosed:\n\s+Type: String\n\s+Description: .*\n\s+Default: "True"\n', backend)
+    assert backend.count("RUN_NOW_WHEN_MARKET_IS_CLOSED: !Ref RunNowWhenMarketIsClosed") == backend.count(
+        "RUN_EVEN_WHEN_MARKET_IS_CLOSED: !Ref RunEvenWhenMarketIsClosed"
+    )
+    assert '_bool("RUN_NOW_WHEN_MARKET_IS_CLOSED", True)' in (root / "backend/shared/config.py").read_text()
+    deploy = (root / ".github/workflows/_deploy.yml").read_text()
+    assert '--param "RunNowWhenMarketIsClosed=${RUN_NOW_WHEN_MARKET_IS_CLOSED}"' in deploy

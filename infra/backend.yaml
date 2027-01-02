@@ -51,8 +51,13 @@ Parameters:
     MinValue: 15
   RunEvenWhenMarketIsClosed:
     Type: String
-    Description: Scheduled runs only. Run now always starts, at the latest prices when the market is closed.
+    Description: Scheduled runs only. When true, scheduled runs go ahead while NYSE is closed.
     Default: "False"
+    AllowedValues: ["True", "False", "true", "false"]
+  RunNowWhenMarketIsClosed:
+    Type: String
+    Description: Run now only. When true, Run now starts while NYSE is closed and trades at the latest prices.
+    Default: "True"
     AllowedValues: ["True", "False", "true", "false"]
   UseManyModels:
     Type: String
@@ -511,6 +516,7 @@ Resources:
           MEMORY_BUCKET: !ImportValue {"Fn::Sub": "${DataStackName}-MemoryBucketName"}
           RUN_EVERY_N_MINUTES: !Ref RunEveryNMinutes
           RUN_EVEN_WHEN_MARKET_IS_CLOSED: !Ref RunEvenWhenMarketIsClosed
+          RUN_NOW_WHEN_MARKET_IS_CLOSED: !Ref RunNowWhenMarketIsClosed
           USE_MANY_MODELS: !Ref UseManyModels
           DAILY_RUN_CAP: !Ref DailyRunCap
           API_REQUESTS_PER_MINUTE: !Ref ApiRequestsPerMinute
@@ -567,6 +573,7 @@ Resources:
           MEMORY_BUCKET: !ImportValue {"Fn::Sub": "${DataStackName}-MemoryBucketName"}
           RUN_EVERY_N_MINUTES: !Ref RunEveryNMinutes
           RUN_EVEN_WHEN_MARKET_IS_CLOSED: !Ref RunEvenWhenMarketIsClosed
+          RUN_NOW_WHEN_MARKET_IS_CLOSED: !Ref RunNowWhenMarketIsClosed
           USE_MANY_MODELS: !Ref UseManyModels
           DAILY_RUN_CAP: !Ref DailyRunCap
           SCHEDULE_GROUP: !Ref UserScheduleGroup
@@ -617,6 +624,7 @@ Resources:
           MEMORY_BUCKET: !ImportValue {"Fn::Sub": "${DataStackName}-MemoryBucketName"}
           RUN_EVERY_N_MINUTES: !Ref RunEveryNMinutes
           RUN_EVEN_WHEN_MARKET_IS_CLOSED: !Ref RunEvenWhenMarketIsClosed
+          RUN_NOW_WHEN_MARKET_IS_CLOSED: !Ref RunNowWhenMarketIsClosed
           USE_MANY_MODELS: !Ref UseManyModels
           DAILY_RUN_CAP: !Ref DailyRunCap
           SCHEDULE_GROUP: !Ref UserScheduleGroup
@@ -667,6 +675,7 @@ Resources:
           MEMORY_BUCKET: !ImportValue {"Fn::Sub": "${DataStackName}-MemoryBucketName"}
           RUN_EVERY_N_MINUTES: !Ref RunEveryNMinutes
           RUN_EVEN_WHEN_MARKET_IS_CLOSED: !Ref RunEvenWhenMarketIsClosed
+          RUN_NOW_WHEN_MARKET_IS_CLOSED: !Ref RunNowWhenMarketIsClosed
           USE_MANY_MODELS: !Ref UseManyModels
           DAILY_RUN_CAP: !Ref DailyRunCap
           SCHEDULE_GROUP: !Ref UserScheduleGroup
@@ -716,6 +725,7 @@ Resources:
           MEMORY_BUCKET: !ImportValue {"Fn::Sub": "${DataStackName}-MemoryBucketName"}
           RUN_EVERY_N_MINUTES: !Ref RunEveryNMinutes
           RUN_EVEN_WHEN_MARKET_IS_CLOSED: !Ref RunEvenWhenMarketIsClosed
+          RUN_NOW_WHEN_MARKET_IS_CLOSED: !Ref RunNowWhenMarketIsClosed
           USE_MANY_MODELS: !Ref UseManyModels
           DAILY_RUN_CAP: !Ref DailyRunCap
           SCHEDULE_GROUP: !Ref UserScheduleGroup

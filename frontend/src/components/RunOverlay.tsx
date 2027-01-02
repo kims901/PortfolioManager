@@ -169,10 +169,11 @@ export function RunOverlay({
   const query = useRun(runId);
   const run = query.data;
   const models = useSettings().data?.models ?? [];
-  // Same cached query as the header's market badge. Run now still starts when the market is closed;
-  // the window only says which prices the run will use.
+  // Same cached query as the header's market badge. With RUN_NOW_WHEN_MARKET_IS_CLOSED on, Run now
+  // still starts when the market is closed; the window only says which prices the run will use.
   const market = usePortfolio().data?.market;
-  const closedLive = market?.source === "massive" && market.is_market_open === false;
+  const closedLive =
+    market?.source === "massive" && market.is_market_open === false && market.run_now_when_closed !== false;
   const modelLabel = (id: string | null | undefined) => (id ? (models.find((m) => m.id === id)?.label ?? id) : null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const startRef = useRef<HTMLButtonElement>(null);

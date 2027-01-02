@@ -69,7 +69,8 @@ minimum permissions (`contents: read`, plus `id-token: write` only for the deplo
 | `AWS_REGION` | us-east-2 | Where every stack is built. An account made with AWS's newer sign-up (projects) may only build in the one Region AWS assigned it, us-east-2 for a US address; see "AWS Region" |
 | `BEDROCK_REGION` | us-east-1 | Where the Lambdas send Bedrock model calls. gpt-oss and DeepSeek run in us-east-1 only, and the newer sign-up's policy still allows model calls there |
 | `RUN_EVERY_N_MINUTES` | 60 | Starting value for a custom interval (minimum 15). New schedules default to the "once a day at 9:45 on weekdays" preset |
-| `RUN_EVEN_WHEN_MARKET_IS_CLOSED` | false | Scheduled runs only: when false, the Planner stops a scheduled run before any LLM call if NYSE is closed (simulator mode is always open). Run now always starts, and trades at the latest prices when the market is closed |
+| `RUN_EVEN_WHEN_MARKET_IS_CLOSED` | false | Scheduled runs only: when false, the Planner stops a scheduled run before any LLM call if NYSE is closed (simulator mode is always open) |
+| `RUN_NOW_WHEN_MARKET_IS_CLOSED` | true | Run now only: when true, Run now starts while NYSE is closed and the Trader trades at the latest prices (usually the last close). When false, Start run answers 409 “The market is closed…” with the next open time |
 | `USE_MANY_MODELS` | false | When true, each user picks a planner, a trader and a researcher model in Settings (Amazon, OpenAI or DeepSeek models on Bedrock). When false (the current setting, because the AWS Free plan can't call the cross-Region Nova and OpenAI GPT models), everyone uses OpenAI gpt-oss-120b for all three. Premium rules are under "Amazon Bedrock" |
 | `DAILY_RUN_CAP` | 24 | Agent runs per user per UTC day |
 | `API_REQUESTS_PER_MINUTE` | 25 | Signed-in API requests per user per minute (429 after that); 0 turns it off |
