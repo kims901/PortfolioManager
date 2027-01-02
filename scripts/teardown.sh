@@ -9,7 +9,9 @@
 set -euo pipefail
 
 PREFIX="${STACK_PREFIX:-portfolio-manager}"
-REGION="${AWS_REGION:-us-east-1}"
+SETTINGS="$(dirname "$0")/../config/settings.json"
+REGION="${AWS_REGION:-$(sed -n 's/.*"AWS_REGION": *"\([^"]*\)".*/\1/p' "$SETTINGS" 2>/dev/null)}"
+REGION="${REGION:-us-east-1}"
 DELETE_DATA="false"
 [[ "${1:-}" == "--delete-data" ]] && DELETE_DATA="true"
 

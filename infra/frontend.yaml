@@ -45,6 +45,24 @@ Parameters:
     Default: PriceClass_100
     AllowedValues: [PriceClass_100, PriceClass_200, PriceClass_All]
 
+Rules:
+  WafNeedsUsEast1:
+    RuleCondition: !Equals [!Ref EnableWaf, "true"]
+    Assertions:
+      - Assert: !Equals [!Ref "AWS::Region", us-east-1]
+        AssertDescription: >-
+          A WAF web ACL for CloudFront can only be created in us-east-1. In any other Region,
+          set ENABLE_WAF to false in config/settings.json.
+  CertificateNeedsUsEast1:
+    RuleCondition: !And
+      - !Not [!Equals [!Ref HostedZoneId, ""]]
+      - !Equals [!Ref CertificateArn, ""]
+    Assertions:
+      - Assert: !Equals [!Ref "AWS::Region", us-east-1]
+        AssertDescription: >-
+          CloudFront needs its certificate in us-east-1, so the stack can only create one there.
+          In any other Region, request the certificate in us-east-1 and set CERTIFICATE_ARN.
+
 Conditions:
   UseWaf: !Equals [!Ref EnableWaf, "true"]
   UseFreePlan: !And [!Condition UseWaf, !Equals [!Ref UseCloudFrontFreePlan, "true"]]

@@ -1,6 +1,7 @@
 # Deployment
 
-All AWS resources are defined in `infra/*.yaml` and deployed by GitHub Actions to us-east-1.
+All AWS resources are defined in `infra/*.yaml` and deployed by GitHub Actions to the Region in
+`AWS_REGION` (us-east-2 now; see "AWS Region" below). Bedrock model calls go to `BEDROCK_REGION` (us-east-1).
 There is no setup script. Two one-time steps happen by hand: subscribing the AWS account to the
 OpenAI models on Bedrock, and marking premium users in Clerk (both under "Amazon Bedrock").
 
@@ -65,19 +66,35 @@ minimum permissions (`contents: read`, plus `id-token: write` only for the deplo
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `AWS_REGION` | us-east-2 | Where every stack is built. An account made with AWS's newer sign-up (projects) may only build in the one Region AWS assigned it, us-east-2 for a US address; see "AWS Region" |
+| `BEDROCK_REGION` | us-east-1 | Where the Lambdas send Bedrock model calls. gpt-oss and DeepSeek run in us-east-1 only, and the newer sign-up's policy still allows model calls there |
 | `RUN_EVERY_N_MINUTES` | 60 | Starting value for a custom interval (minimum 15). New schedules default to the "once a day at 9:45 on weekdays" preset |
 | `RUN_EVEN_WHEN_MARKET_IS_CLOSED` | false | When false, the Planner stops before any LLM call if NYSE is closed (simulator mode is always open) |
 | `USE_MANY_MODELS` | false | When true, each user picks a planner, a trader and a researcher model in Settings (Amazon, OpenAI or DeepSeek models on Bedrock). When false (the current setting, because the AWS Free plan can't call the cross-Region Nova and OpenAI GPT models), everyone uses OpenAI gpt-oss-120b for all three. Premium rules are under "Amazon Bedrock" |
 | `DAILY_RUN_CAP` | 24 | Agent runs per user per UTC day |
 | `API_REQUESTS_PER_MINUTE` | 25 | Signed-in API requests per user per minute (429 after that); 0 turns it off |
-| `ENABLE_WAF`, `WAF_RATE_LIMIT` | true, 1000 | Per-IP rate rule on CloudFront (requests per 5 minutes) |
+| `ENABLE_WAF`, `WAF_RATE_LIMIT` | false, 1000 | Per-IP rate rule on CloudFront (requests per 5 minutes). A WAF web ACL for CloudFront can only be created in us-east-1, so it must stay off in any other Region (the frontend stack refuses otherwise) |
 | `AGENT_RESERVED_CONCURRENCY` | 0 | Reserved concurrency on agent Lambdas; 0 is off |
 | `USE_CLOUDFRONT_FREE_PLAN` | false | Subscribe the distribution to CloudFront's free flat-rate plan (WAF included, so no WAF bill). Needs `ENABLE_WAF`; drops the AWS IP reputation rule, which the plan doesn't allow. Off because an account on the AWS Free plan can't use it (about $7 a month for WAF instead); set true after upgrading to the Paid plan |
 | `LOG_RETENTION_DAYS` | 30 | CloudWatch log retention |
 | `ALARM_EMAIL`, `MONTHLY_BUDGET_USD` | empty, 0 | Alarm emails and an optional AWS Budgets alert |
-| `DOMAIN_NAME`, `CERTIFICATE_ARN`, `HOSTED_ZONE_ID` | empty | Optional custom domain. Give a us-east-1 ACM certificate, or a Route 53 zone to create and validate one |
+| `DOMAIN_NAME`, `CERTIFICATE_ARN`, `HOSTED_ZONE_ID` | empty | Optional custom domain. Give an ACM certificate requested in us-east-1 (CloudFront only uses certificates from there, whatever `AWS_REGION` is), or, only when `AWS_REGION` is us-east-1, a Route 53 zone to create and validate one |
 
 Keep `STACK_PREFIX` as `portfolio-manager`: the deploy role's permissions are scoped to it.
+
+## AWS Region
+
+An AWS account made with AWS's newer sign-up ("Sign up for AWS (new)", with projects) belongs to an
+organization AWS manages, and its `RegionRestrictionSecurityControlPolicy` lets the account build
+only in the Region AWS assigned the project (us-east-2 for a US contact address; AWS Settings,
+Projects shows it). In us-east-1 it allows only global actions such as CloudFront, ACM, WAF, IAM
+and Bedrock model calls, so CloudFormation there fails with an explicit deny in a service control
+policy. That's why `AWS_REGION` is us-east-2 and `BEDROCK_REGION` is us-east-1. For an account made
+with the classic sign-up, or after activating advanced features, set `AWS_REGION` back to
+us-east-1 and `ENABLE_WAF` to true if you want the firewall.
+
+Changing `AWS_REGION` after a deploy builds a new, empty set of stacks in the new Region; the old
+Region's stacks and data stay where they were until you tear them down there.
 
 **Support phone number.** When a run fails, users see "Something went wrong with this run. Please
 call support at …" instead of the technical error, which stays in the run record and the logs.

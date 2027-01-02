@@ -22,7 +22,7 @@ how its trades actually performed.
 
 | Service | Needed for | Where to get it |
 |---|---|---|
-| AWS account | Hosting (us-east-1) | aws.amazon.com. An IAM user with admin rights for the first deploy |
+| AWS account | Hosting (`AWS_REGION`, us-east-2 now; Bedrock calls go to us-east-1) | aws.amazon.com. An IAM user with admin rights for the first deploy |
 | Clerk | Sign-up, sign-in, password reset | clerk.com: create an application; copy the publishable and secret keys |
 | Amazon Bedrock (in the same AWS account) | The Planner, Researcher and Trader models: OpenAI gpt-oss-120b by default, with Amazon Nova, other OpenAI models and DeepSeek to choose from | No key to create. The default needs no setup; OpenAI GPT models need a one-time step in the Bedrock console (step 6 under **First deployment**) |
 | Tavily | Web search for the Researcher | tavily.com (free tier works for light use) |
@@ -163,11 +163,11 @@ weekdays (about 21 runs a month); hourly runs during market hours are about 150.
 
 | Item | Estimate |
 |---|---|
-| CloudFront and AWS WAF (`USE_CLOUDFRONT_FREE_PLAN` is false while the AWS account is on the Free plan) | about $7 now; $0 on CloudFront's free flat-rate plan after upgrading to the Paid plan |
+| CloudFront (WAF is off, because it can only be created in us-east-1) | $0 to $1; WAF adds about $7 a month when on, or $0 on CloudFront's free flat-rate plan |
 | API keys in Parameter Store (standard SecureString parameters) | $0 |
 | Lambda, API Gateway, DynamoDB, S3, Scheduler, SQS | $0 to $5 (mostly within free tiers) |
 | ECR image storage (last 5 images), CloudWatch logs and alarms | $1 to $3 |
-| **AWS total** | **about $8 to $15** (about $1 to $8 on the flat-rate plan) |
+| **AWS total** | **about $1 to $9** |
 | Bedrock, OpenAI gpt-oss-120b (at most 20 agent turns and 1 follow-up research per run) | roughly $0.02 to $0.04 per run: under $1 a month once a day, about $3 to $6 hourly in market hours |
 | Tavily | free tier (1,000 credits a month) covers daily runs; paid plans otherwise |
 
