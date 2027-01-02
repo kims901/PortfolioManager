@@ -5,6 +5,14 @@ Description: >-
   per-user schedule group, alarms and an optional budget.
 
 Parameters:
+  BedrockRegion:
+    Type: String
+    Default: us-east-1
+    AllowedPattern: "^[a-z]{2}(-[a-z]+)+-[0-9]$"
+    Description: >-
+      Region that receives the Bedrock model calls. It can differ from the stack's Region:
+      an AWS account made with the newer sign-up can only build in its own Region, but may
+      still call Bedrock in us-east-1, where gpt-oss and DeepSeek run.
   DataStackName:
     Type: String
     Default: portfolio-manager-data
@@ -137,7 +145,7 @@ Resources:
                 # Guardrails on a strategy the user edits (shared/strategy_guard.py GUARD_MODEL).
                 Action: bedrock:InvokeModel
                 Resource:
-                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.amazon.nova-2-lite-*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:${BedrockRegion}:${AWS::AccountId}:inference-profile/us.amazon.nova-2-lite-*"
                   - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-2-lite-*"
               - Effect: Allow
                 Action:
@@ -237,11 +245,11 @@ Resources:
                 Resource:
                   # The models in backend/shared/config.py MODEL_OPTIONS. A "us." inference profile
                   # can route each call to any US Region, so the model ARNs use a Region wildcard.
-                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.amazon.nova-*"
-                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.openai.gpt-*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:${BedrockRegion}:${AWS::AccountId}:inference-profile/us.amazon.nova-*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:${BedrockRegion}:${AWS::AccountId}:inference-profile/us.openai.gpt-*"
                   - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-*"
                   - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/openai.gpt-*"
-                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/deepseek.*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:${BedrockRegion}::foundation-model/deepseek.*"
               - Effect: Allow
                 Action: ssm:GetParameters
                 Resource:
@@ -303,11 +311,11 @@ Resources:
                 Resource:
                   # The models in backend/shared/config.py MODEL_OPTIONS. A "us." inference profile
                   # can route each call to any US Region, so the model ARNs use a Region wildcard.
-                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.amazon.nova-*"
-                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.openai.gpt-*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:${BedrockRegion}:${AWS::AccountId}:inference-profile/us.amazon.nova-*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:${BedrockRegion}:${AWS::AccountId}:inference-profile/us.openai.gpt-*"
                   - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-*"
                   - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/openai.gpt-*"
-                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/deepseek.*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:${BedrockRegion}::foundation-model/deepseek.*"
               - Effect: Allow
                 Action: ssm:GetParameters
                 Resource:
@@ -370,11 +378,11 @@ Resources:
                 Resource:
                   # The models in backend/shared/config.py MODEL_OPTIONS. A "us." inference profile
                   # can route each call to any US Region, so the model ARNs use a Region wildcard.
-                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.amazon.nova-*"
-                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.openai.gpt-*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:${BedrockRegion}:${AWS::AccountId}:inference-profile/us.amazon.nova-*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:${BedrockRegion}:${AWS::AccountId}:inference-profile/us.openai.gpt-*"
                   - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-*"
                   - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/openai.gpt-*"
-                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/deepseek.*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:${BedrockRegion}::foundation-model/deepseek.*"
               - Effect: Allow
                 Action: ssm:GetParameters
                 Resource:
@@ -490,6 +498,7 @@ Resources:
       Environment:
         Variables:
           AWS_ACCOUNT_REGION: !Ref AWS::Region
+          BEDROCK_REGION: !Ref BedrockRegion
           ACCOUNTS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-AccountsTableName"}
           TRADES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-TradesTableName"}
           HISTORY_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-HistoryTableName"}
@@ -545,6 +554,7 @@ Resources:
       Environment:
         Variables:
           AWS_ACCOUNT_REGION: !Ref AWS::Region
+          BEDROCK_REGION: !Ref BedrockRegion
           ACCOUNTS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-AccountsTableName"}
           TRADES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-TradesTableName"}
           HISTORY_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-HistoryTableName"}
@@ -594,6 +604,7 @@ Resources:
       Environment:
         Variables:
           AWS_ACCOUNT_REGION: !Ref AWS::Region
+          BEDROCK_REGION: !Ref BedrockRegion
           ACCOUNTS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-AccountsTableName"}
           TRADES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-TradesTableName"}
           HISTORY_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-HistoryTableName"}
@@ -643,6 +654,7 @@ Resources:
       Environment:
         Variables:
           AWS_ACCOUNT_REGION: !Ref AWS::Region
+          BEDROCK_REGION: !Ref BedrockRegion
           ACCOUNTS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-AccountsTableName"}
           TRADES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-TradesTableName"}
           HISTORY_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-HistoryTableName"}
@@ -691,6 +703,7 @@ Resources:
       Environment:
         Variables:
           AWS_ACCOUNT_REGION: !Ref AWS::Region
+          BEDROCK_REGION: !Ref BedrockRegion
           ACCOUNTS_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-AccountsTableName"}
           TRADES_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-TradesTableName"}
           HISTORY_TABLE: !ImportValue {"Fn::Sub": "${DataStackName}-HistoryTableName"}

@@ -6,7 +6,7 @@ connects to a broker or places real orders.
 
 Stack: React + Vite + TypeScript (frontend), FastAPI on Lambda via Mangum (API), OpenAI
 Agents SDK with MCP servers (agents) on Amazon Bedrock models (Converse API, `shared/bedrock.py`), Clerk (auth), DynamoDB + S3 + EventBridge
-Scheduler, all defined in CloudFormation and deployed by GitHub Actions to us-east-1.
+Scheduler, all defined in CloudFormation and deployed by GitHub Actions to `AWS_REGION` (us-east-2; Bedrock calls go to `BEDROCK_REGION`, us-east-1).
 
 ## Folder map
 

@@ -214,6 +214,7 @@ jobs:
             uv run python scripts/deploy.py stack "${STACK_PREFIX}-backend" infra/backend.yaml \
               --role-arn "$ROLE" --bucket "$BUCKET" --outputs-file /tmp/backend.json \
               --param "DataStackName=${STACK_PREFIX}-data" \
+              --param "BedrockRegion=${BEDROCK_REGION}" \
               --param "SecretsPath=/${STACK_PREFIX}/secrets" \
               --param "ApiImageUri=${API_IMAGE}" \
               --param "AgentsImageUri=${AGENTS_IMAGE}" \
